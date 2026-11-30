@@ -473,6 +473,12 @@ self.addEventListener("activate", function(event) {
 
 self.addEventListener("fetch", function(event) {
   if (event.request.method !== "GET") return;
+  try {
+    var reqUrl = new URL(event.request.url);
+    if (reqUrl.origin !== self.location.origin) return;
+  } catch (e) {
+    return;
+  }
   event.respondWith(
     caches.match(event.request).then(function(cached) {
       if (cached) return cached;
@@ -3418,6 +3424,7 @@ function buildHermesChatMessages(body) {
     code: body?.code || "",
     task: body?.task || "chat",
     diagnostics: body?.diagnostics || [],
+    matchedPrecodes: body?.matchedPrecodes || [],
     activeTab: body?.activeTab || "",
     mode8Context: body?.mode8Context || null,
     currentFpg: body?.currentFpg || [],
@@ -3469,6 +3476,20 @@ ${diagText}`);
   }
   if (Array.isArray(payload.currentFpg) && payload.currentFpg.length > 0) {
     parts.push(`Sprites en FPG actual: ${JSON.stringify(payload.currentFpg.slice(0, 24))}`);
+  }
+  if (Array.isArray(payload.matchedPrecodes) && payload.matchedPrecodes.length > 0) {
+    const precodeLines = payload.matchedPrecodes.slice(0, 5).filter((b) => b && typeof b.snippet === "string" && b.snippet.trim()).map(
+      (b, idx) => `// [${idx + 1}] ${String(b.name || b.id || "Bloque")} (${String(b.category || "div")})
+${String(b.snippet).slice(0, 800)}`
+    ).join("\n\n");
+    if (precodeLines) {
+      parts.push(
+        `Bloques Prec\xF3digo WXDIV sugeridos para unir (fusi\xF3nalos en un \xFAnico PROGRAM sin duplicar GLOBAL ni PROCESS):
+\`\`\`div
+${precodeLines}
+\`\`\``
+      );
+    }
   }
   if (payload.code && payload.code.trim()) {
     parts.push(`C\xF3digo DIV actual en el editor:
@@ -3891,6 +3912,7 @@ ${safeCustomSystem}` : WXDIV_SYSTEM_INSTRUCTION;
       code: req.body?.code || "",
       task: req.body?.task || "chat",
       diagnostics: req.body?.diagnostics || [],
+      matchedPrecodes: req.body?.matchedPrecodes || [],
       activeTab: req.body?.activeTab || "",
       mode8Context: req.body?.mode8Context || null,
       currentFpg: req.body?.currentFpg || [],
@@ -4444,7 +4466,7 @@ app.post("/api/hermes/agent-run", async (req, res) => {
     if (!res.writableEnded) res.end();
   }
 });
-app.use("/hermes-apps", async (req, res, next) => {
+app.use(["/hermes-apps", "/hermes-workspace"], async (req, res, next) => {
   if (req.method !== "GET" && req.method !== "HEAD") return next();
   try {
     await ensureWorkspaceRoot();
@@ -4753,7 +4775,7 @@ function createInternalFolderAndHtmlMiddleware(staticRoots, options) {
   return (req, res, next) => {
     if (req.method !== "GET" && req.method !== "HEAD") return next();
     const reqPath = req.path || "/";
-    if (reqPath.startsWith("/api/") || reqPath.startsWith("/p/") || reqPath.startsWith("/hermes-apps") || reqPath.startsWith("/@") || reqPath.startsWith("/src/") || reqPath.startsWith("/node_modules/")) {
+    if (reqPath.startsWith("/api/") || reqPath.startsWith("/p/") || reqPath.startsWith("/hermes-apps") || reqPath.startsWith("/hermes-workspace") || reqPath.startsWith("/@") || reqPath.startsWith("/src/") || reqPath.startsWith("/node_modules/")) {
       return next();
     }
     if (!options?.allowRoot && (reqPath === "/" || reqPath === "/index.html")) {
@@ -4886,7 +4908,7 @@ export class ErrorOverlay extends HTMLElement {}
         middlewareMode: true,
         hmr: process.env.DISABLE_HMR === "true" ? false : { server: httpServer }
       },
-      appType: "spa"
+      appType: "mpa"
     });
     app.use(vite.middlewares);
   } else {
@@ -4910,10 +4932,12 @@ export class ErrorOverlay extends HTMLElement {}
       if (req.path.startsWith("/api/")) {
         return res.status(404).json({ error: "Endpoint no encontrado" });
       }
-      if (import_path.default.extname(req.path)) {
-        return res.status(404).type("text/plain; charset=utf-8").send("Archivo no encontrado");
+      if (req.path === "/" || req.path === "/index.html") {
+        return res.sendFile(import_path.default.join(distPath, "index.html"));
       }
-      res.sendFile(import_path.default.join(distPath, "index.html"));
+      return res.status(404).type("text/html; charset=utf-8").send(
+        `<!doctype html><html lang="es"><head><meta charset="utf-8" /><title>404 - No encontrado</title></head><body style="font-family:system-ui,sans-serif;padding:32px;color:#0f172a;background:#f8fafc;"><h1>404 \u2014 Ruta o subcarpeta no encontrada</h1><p>La ruta <code>${escapeHtmlText(req.path)}</code> no existe en el servidor.</p><p><a href="/" style="color:#7c2d48;font-weight:600;">Volver a WXDIV Studio</a></p></body></html>`
+      );
     });
   }
   httpServer.listen(PORT, "0.0.0.0", () => {
