@@ -30,6 +30,7238 @@ var import_vite = require("vite");
 var import_genai2 = require("@google/genai");
 var import_dotenv = __toESM(require("dotenv"), 1);
 
+// src/engine/sound.ts
+var SoundEngine = class {
+  constructor() {
+    this.ctx = null;
+    this.masterGain = null;
+    this.soundCache = /* @__PURE__ */ new Map();
+    this.customSounds = /* @__PURE__ */ new Map();
+    this.pcmBuffers = /* @__PURE__ */ new Map();
+    this.pendingWavBytes = /* @__PURE__ */ new Map();
+    this.activeChannels = /* @__PURE__ */ new Map();
+    this.nextChannelId = 1;
+    this.isMuted = false;
+    this.masterVolume = 1;
+    this.registerDefaults();
+  }
+  initCtx() {
+    try {
+      if (!this.ctx && typeof window !== "undefined") {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+          this.ctx = new AudioCtx();
+          this.masterGain = this.ctx.createGain();
+          this.masterGain.gain.setValueAtTime(this.masterVolume, this.ctx.currentTime);
+          this.masterGain.connect(this.ctx.destination);
+        }
+      }
+      if (this.ctx && this.ctx.state === "suspended") {
+        this.ctx.resume().catch(() => {
+        });
+      }
+    } catch {
+      this.ctx = null;
+      this.masterGain = null;
+    }
+  }
+  setMasterVolume(vol) {
+    this.masterVolume = Math.max(0, Math.min(1, vol / 100));
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setValueAtTime(this.masterVolume, this.ctx.currentTime);
+    }
+  }
+  registerDefaults() {
+    this.soundCache.set(1, (vol = 1, pitch = 1, ch = 0) => this.playLaser(vol, pitch, ch));
+    this.soundCache.set(2, (vol = 1, pitch = 1, ch = 0) => this.playExplosion(vol, pitch, ch));
+    this.soundCache.set(3, (vol = 1, pitch = 1, ch = 0) => this.playHit(vol, pitch, ch));
+    this.soundCache.set(4, (vol = 1, pitch = 1, ch = 0) => this.playCoin(vol, pitch, ch));
+    this.soundCache.set(5, (vol = 1, pitch = 1, ch = 0) => this.playJump(vol, pitch, ch));
+    this.soundCache.set(6, (vol = 1, pitch = 1, ch = 0) => this.playPowerup(vol, pitch, ch));
+    this.soundCache.set(7, (vol = 1, pitch = 1, ch = 0) => this.playBlip(vol, pitch, ch));
+    this.soundCache.set(8, (vol = 1, pitch = 1, ch = 0) => this.playDoor(vol, pitch, ch));
+    this.soundCache.set(9, (vol = 1, pitch = 1, ch = 0) => this.playSwitch(vol, pitch, ch));
+    this.soundCache.set(10, (vol = 1, pitch = 1, ch = 0) => this.playAmmo(vol, pitch, ch));
+    this.soundCache.set(11, (vol = 1, pitch = 1, ch = 0) => this.playMedikit(vol, pitch, ch));
+    this.soundCache.set(12, (vol = 1, pitch = 1, ch = 0) => this.playKey(vol, pitch, ch));
+    this.soundCache.set(
+      13,
+      (vol = 1, pitch = 1, ch = 0) => this.playMusicVoice(440 * pitch, 0.16, "square", vol * 0.22, ch, 13)
+    );
+    this.soundCache.set(
+      14,
+      (vol = 1, pitch = 1, ch = 0) => this.playMusicVoice(220 * pitch, 0.22, "triangle", vol * 0.34, ch, 14)
+    );
+    this.soundCache.set(
+      15,
+      (vol = 1, pitch = 1, ch = 0) => this.playMusicVoice(440 * pitch, 0.24, "sine", vol * 0.26, ch, 15)
+    );
+    this.soundCache.set(
+      16,
+      (vol = 1, pitch = 1, ch = 0) => this.playPercTick(vol * 0.24, pitch, ch)
+    );
+  }
+  registerCustomSound(sound) {
+    this.customSounds.set(sound.id, sound);
+    this.soundCache.set(sound.id, (vol = 1, pitch = 1, ch = 0) => {
+      return this.playCustomSound({
+        ...sound,
+        volume: sound.volume * vol,
+        frequency: sound.frequency * pitch
+      }, ch);
+    });
+  }
+  registerPcmWavSound(id, name, wavBytes, dataUri) {
+    this.pcmBuffers.delete(id);
+    this.pendingWavBytes.set(id, wavBytes);
+    this.customSounds.set(id, {
+      id,
+      name,
+      waveform: "noise",
+      attack: 0.01,
+      decay: 0.1,
+      sustain: 0.1,
+      release: 0.05,
+      frequency: 256,
+      pitchSlide: 0,
+      vibratoDepth: 0,
+      vibratoSpeed: 0,
+      volume: 1,
+      dataUri
+    });
+    this.soundCache.set(id, (vol = 1, pitch = 1, ch = 0) => {
+      return this.playPcmSound(id, vol, pitch, ch);
+    });
+  }
+  playPcmSound(id, vol = 1, pitch = 1, channelId = 0) {
+    this.initCtx();
+    if (!this.ctx || this.isMuted) return;
+    const triggerBuffer = (audioBuf) => {
+      const ctx = this.ctx;
+      const source = ctx.createBufferSource();
+      source.buffer = audioBuf;
+      source.playbackRate.setValueAtTime(Math.max(0.25, Math.min(4, pitch || 1)), ctx.currentTime);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(Math.max(0, Math.min(1, vol)), ctx.currentTime);
+      source.connect(gain);
+      gain.connect(this.masterGain || ctx.destination);
+      source.start(ctx.currentTime);
+      return {
+        id: channelId,
+        soundId: id,
+        gainNode: gain,
+        sourceNode: source,
+        baseFrequency: 256,
+        startTime: ctx.currentTime,
+        duration: audioBuf.duration / Math.max(0.25, pitch || 1)
+      };
+    };
+    const cached = this.pcmBuffers.get(id);
+    if (cached) {
+      return triggerBuffer(cached);
+    }
+    const rawBytes = this.pendingWavBytes.get(id);
+    if (!rawBytes) return;
+    const copy = rawBytes.slice().buffer;
+    this.ctx.decodeAudioData(
+      copy,
+      (decoded) => {
+        this.pcmBuffers.set(id, decoded);
+        triggerBuffer(decoded);
+      },
+      () => {
+        this.playBlip(vol, pitch, channelId);
+      }
+    );
+  }
+  getCustomSounds() {
+    return Array.from(this.customSounds.values());
+  }
+  /**
+   * Plays sound and returns unique positive channel ID (DIV Games Studio sound() return value)
+   */
+  playSound(id, volume = 100, frequency = 256) {
+    if (this.isMuted) return 0;
+    try {
+      this.initCtx();
+      if (!this.ctx) return 0;
+      const channelId = this.nextChannelId++;
+      const normalizedVol = Math.max(0, Math.min(1, volume / 100));
+      const normalizedPitch = Math.max(0.2, Math.min(4, frequency / 256));
+      const synth = this.soundCache.get(id);
+      let channel;
+      if (synth) {
+        channel = synth(normalizedVol, normalizedPitch, channelId);
+      } else {
+        channel = this.playTone(440 * normalizedPitch, 0.12, "square", normalizedVol, channelId);
+      }
+      if (channel) {
+        this.activeChannels.set(channelId, channel);
+        setTimeout(() => {
+          this.activeChannels.delete(channelId);
+        }, (channel.duration + 0.1) * 1e3);
+      }
+      return channelId;
+    } catch {
+      return 0;
+    }
+  }
+  /**
+   * Stops a specific sound channel or all channels (DIV stop_sound)
+   */
+  stopSound(channelId) {
+    this.initCtx();
+    if (!this.ctx) return;
+    if (channelId && channelId > 0) {
+      const ch = this.activeChannels.get(channelId);
+      if (ch) {
+        try {
+          ch.gainNode.gain.setValueAtTime(1e-4, this.ctx.currentTime);
+          if (ch.oscillator) ch.oscillator.stop(this.ctx.currentTime + 0.01);
+          if (ch.sourceNode) ch.sourceNode.stop(this.ctx.currentTime + 0.01);
+        } catch (e) {
+        }
+        this.activeChannels.delete(channelId);
+      }
+    } else {
+      this.activeChannels.forEach((ch) => {
+        try {
+          ch.gainNode.gain.setValueAtTime(1e-4, this.ctx.currentTime);
+          if (ch.oscillator) ch.oscillator.stop(this.ctx.currentTime + 0.01);
+          if (ch.sourceNode) ch.sourceNode.stop(this.ctx.currentTime + 0.01);
+        } catch (e) {
+        }
+      });
+      this.activeChannels.clear();
+    }
+  }
+  stopAll() {
+    this.stopSound();
+  }
+  /**
+   * Modifies volume and frequency of an active sound channel in real time (DIV change_sound)
+   */
+  changeSound(channelId, volume, frequency) {
+    if (!channelId || channelId <= 0) return;
+    this.initCtx();
+    if (!this.ctx) return;
+    const ch = this.activeChannels.get(channelId);
+    if (!ch) return;
+    const t = this.ctx.currentTime;
+    const normalizedVol = Math.max(0, Math.min(1, volume / 100));
+    ch.gainNode.gain.setValueAtTime(normalizedVol, t);
+    if (frequency !== void 0 && ch.oscillator) {
+      const normalizedPitch = Math.max(0.2, Math.min(4, frequency / 256));
+      ch.oscillator.frequency.setValueAtTime(ch.baseFrequency * normalizedPitch, t);
+    }
+  }
+  /**
+   * Checks if a sound channel is currently playing (DIV is_playing_sound)
+   */
+  isPlayingSound(channelId) {
+    return this.activeChannels.has(channelId);
+  }
+  /**
+   * Fades sound channel volume gradually (DIV fade_sound)
+   */
+  fadeSound(channelId, targetVolume, speed = 10) {
+    if (!channelId || channelId <= 0) return;
+    this.initCtx();
+    if (!this.ctx) return;
+    const ch = this.activeChannels.get(channelId);
+    if (!ch) return;
+    const t = this.ctx.currentTime;
+    const duration = Math.max(0.05, 1 / Math.max(1, speed));
+    const normalizedVol = Math.max(0, Math.min(1, targetVolume / 100));
+    ch.gainNode.gain.linearRampToValueAtTime(normalizedVol, t + duration);
+  }
+  playLaser(vol = 0.5, pitch = 1, channelId = 0) {
+    this.initCtx();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(880 * pitch, t);
+    osc.frequency.exponentialRampToValueAtTime(110 * pitch, t + 0.15);
+    gain.gain.setValueAtTime(0.3 * vol, t);
+    gain.gain.linearRampToValueAtTime(0.01, t + 0.15);
+    osc.connect(gain);
+    gain.connect(this.masterGain || this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.15);
+    return {
+      id: channelId,
+      soundId: 1,
+      gainNode: gain,
+      oscillator: osc,
+      baseFrequency: 880,
+      startTime: t,
+      duration: 0.15
+    };
+  }
+  playExplosion(vol = 0.6, pitch = 1, channelId = 0) {
+    this.initCtx();
+    if (!this.ctx) return;
+    const bufferSize = this.ctx.sampleRate * 0.35;
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(800 * pitch, this.ctx.currentTime);
+    filter.frequency.linearRampToValueAtTime(50 * pitch, this.ctx.currentTime + 0.35);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.4 * vol, this.ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.35);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain || this.ctx.destination);
+    noise.start();
+    return {
+      id: channelId,
+      soundId: 2,
+      gainNode: gain,
+      sourceNode: noise,
+      baseFrequency: 800,
+      startTime: this.ctx.currentTime,
+      duration: 0.35
+    };
+  }
+  playHit(vol = 0.5, pitch = 1, channelId = 0) {
+    this.initCtx();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(240 * pitch, t);
+    osc.frequency.exponentialRampToValueAtTime(60 * pitch, t + 0.1);
+    gain.gain.setValueAtTime(0.4 * vol, t);
+    gain.gain.linearRampToValueAtTime(0.01, t + 0.1);
+    osc.connect(gain);
+    gain.connect(this.masterGain || this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.1);
+    return {
+      id: channelId,
+      soundId: 3,
+      gainNode: gain,
+      oscillator: osc,
+      baseFrequency: 240,
+      startTime: t,
+      duration: 0.1
+    };
+  }
+  playCoin(vol = 0.5, pitch = 1, channelId = 0) {
+    this.initCtx();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = "square";
+    osc.frequency.setValueAtTime(987 * pitch, t);
+    osc.frequency.setValueAtTime(1318 * pitch, t + 0.08);
+    gain.gain.setValueAtTime(0.25 * vol, t);
+    gain.gain.linearRampToValueAtTime(0.01, t + 0.3);
+    osc.connect(gain);
+    gain.connect(this.masterGain || this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.3);
+    return {
+      id: channelId,
+      soundId: 4,
+      gainNode: gain,
+      oscillator: osc,
+      baseFrequency: 987,
+      startTime: t,
+      duration: 0.3
+    };
+  }
+  playJump(vol = 0.4, pitch = 1, channelId = 0) {
+    this.initCtx();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = "square";
+    osc.frequency.setValueAtTime(150 * pitch, t);
+    osc.frequency.exponentialRampToValueAtTime(600 * pitch, t + 0.15);
+    gain.gain.setValueAtTime(0.25 * vol, t);
+    gain.gain.linearRampToValueAtTime(0.01, t + 0.15);
+    osc.connect(gain);
+    gain.connect(this.masterGain || this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.15);
+    return {
+      id: channelId,
+      soundId: 5,
+      gainNode: gain,
+      oscillator: osc,
+      baseFrequency: 150,
+      startTime: t,
+      duration: 0.15
+    };
+  }
+  playPowerup(vol = 0.5, pitch = 1, channelId = 0) {
+    return this.playTone(659 * pitch, 0.25, "square", vol * 0.3, channelId);
+  }
+  playBlip(vol = 0.3, pitch = 1, channelId = 0) {
+    return this.playTone(600 * pitch, 0.05, "sine", vol * 0.3, channelId);
+  }
+  // 3D Engine specific sounds
+  playDoor(vol = 0.6, pitch = 1, channelId = 0) {
+    this.initCtx();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(120 * pitch, t);
+    osc.frequency.linearRampToValueAtTime(80 * pitch, t + 0.5);
+    gain.gain.setValueAtTime(0.3 * vol, t);
+    gain.gain.linearRampToValueAtTime(0.01, t + 0.5);
+    osc.connect(gain);
+    gain.connect(this.masterGain || this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.5);
+    return {
+      id: channelId,
+      soundId: 8,
+      gainNode: gain,
+      oscillator: osc,
+      baseFrequency: 120,
+      startTime: t,
+      duration: 0.5
+    };
+  }
+  playSwitch(vol = 0.5, pitch = 1, channelId = 0) {
+    return this.playTone(750 * pitch, 0.06, "square", vol * 0.4, channelId);
+  }
+  playAmmo(vol = 0.4, pitch = 1, channelId = 0) {
+    return this.playTone(600 * pitch, 0.12, "triangle", vol * 0.3, channelId);
+  }
+  playMedikit(vol = 0.5, pitch = 1, channelId = 0) {
+    return this.playTone(659 * pitch, 0.25, "sine", vol * 0.35, channelId);
+  }
+  playKey(vol = 0.4, pitch = 1, channelId = 0) {
+    return this.playTone(1200 * pitch, 0.15, "square", vol * 0.3, channelId);
+  }
+  /**
+   * Plays a custom configured retro sound with ADSR envelope, pitch slide and filter
+   */
+  playCustomSound(params, channelId = 0) {
+    this.initCtx();
+    if (!this.ctx || this.isMuted) return;
+    const t = this.ctx.currentTime;
+    const duration = params.attack + params.decay + params.sustain + params.release;
+    const totalDuration = Math.max(0.05, Math.min(3, duration));
+    if (params.waveform === "noise") {
+      const bufferSize = Math.floor(this.ctx.sampleRate * totalDuration);
+      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = buffer;
+      const gain2 = this.ctx.createGain();
+      gain2.gain.setValueAtTime(0.01, t);
+      gain2.gain.linearRampToValueAtTime(params.volume, t + params.attack);
+      gain2.gain.linearRampToValueAtTime(params.volume * 0.7, t + params.attack + params.decay);
+      gain2.gain.linearRampToValueAtTime(1e-3, t + totalDuration);
+      if (params.filterCutoff) {
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = "lowpass";
+        filter.frequency.setValueAtTime(params.filterCutoff, t);
+        noise.connect(filter);
+        filter.connect(gain2);
+      } else {
+        noise.connect(gain2);
+      }
+      gain2.connect(this.masterGain || this.ctx.destination);
+      noise.start(t);
+      return {
+        id: channelId,
+        soundId: params.id,
+        gainNode: gain2,
+        sourceNode: noise,
+        baseFrequency: 440,
+        startTime: t,
+        duration: totalDuration
+      };
+    }
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = params.waveform;
+    const startFreq = Math.max(20, params.frequency);
+    const endFreq = Math.max(20, startFreq + params.pitchSlide);
+    osc.frequency.setValueAtTime(startFreq, t);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, t + totalDuration);
+    if (params.vibratoDepth > 0 && params.vibratoSpeed > 0) {
+      const lfo = this.ctx.createOscillator();
+      const lfoGain = this.ctx.createGain();
+      lfo.frequency.setValueAtTime(params.vibratoSpeed, t);
+      lfoGain.gain.setValueAtTime(params.vibratoDepth, t);
+      lfo.connect(lfoGain);
+      lfoGain.connect(osc.frequency);
+      lfo.start(t);
+      lfo.stop(t + totalDuration);
+    }
+    gain.gain.setValueAtTime(1e-3, t);
+    gain.gain.linearRampToValueAtTime(params.volume, t + params.attack);
+    gain.gain.linearRampToValueAtTime(params.volume * 0.7, t + params.attack + params.decay);
+    gain.gain.setValueAtTime(params.volume * 0.7, t + params.attack + params.decay + params.sustain);
+    gain.gain.exponentialRampToValueAtTime(1e-4, t + totalDuration);
+    if (params.filterCutoff && params.filterCutoff < 18e3) {
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(params.filterCutoff, t);
+      osc.connect(filter);
+      filter.connect(gain);
+    } else {
+      osc.connect(gain);
+    }
+    gain.connect(this.masterGain || this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + totalDuration);
+    return {
+      id: channelId,
+      soundId: params.id,
+      gainNode: gain,
+      oscillator: osc,
+      baseFrequency: params.frequency,
+      startTime: t,
+      duration: totalDuration
+    };
+  }
+  /**
+   * Generates a downloadable WAV Blob from sound parameters
+   */
+  generateWavBlob(params) {
+    const sampleRate = 22050;
+    const duration = Math.max(0.08, Math.min(3, params.attack + params.decay + params.sustain + params.release));
+    const numSamples = Math.floor(sampleRate * duration);
+    const buffer = new Int16Array(numSamples);
+    let phase = 0;
+    const startFreq = Math.max(20, params.frequency);
+    const endFreq = Math.max(20, startFreq + params.pitchSlide);
+    for (let i = 0; i < numSamples; i++) {
+      const t = i / sampleRate;
+      const progress = i / numSamples;
+      const currentFreq = startFreq + (endFreq - startFreq) * progress;
+      const vib = params.vibratoDepth > 0 ? Math.sin(t * Math.PI * 2 * params.vibratoSpeed) * params.vibratoDepth : 0;
+      phase += (currentFreq + vib) / sampleRate * Math.PI * 2;
+      let sample = 0;
+      if (params.waveform === "square") {
+        sample = Math.sin(phase) >= 0 ? 0.75 : -0.75;
+      } else if (params.waveform === "sawtooth") {
+        sample = 2 * (phase / (Math.PI * 2) % 1) - 1;
+      } else if (params.waveform === "triangle") {
+        sample = Math.asin(Math.sin(phase)) * (2 / Math.PI);
+      } else if (params.waveform === "noise") {
+        sample = Math.random() * 2 - 1;
+      } else {
+        sample = Math.sin(phase);
+      }
+      let env = 0;
+      if (t < params.attack) {
+        env = t / Math.max(1e-3, params.attack);
+      } else if (t < params.attack + params.decay) {
+        const decayProgress = (t - params.attack) / Math.max(1e-3, params.decay);
+        env = 1 - decayProgress * 0.3;
+      } else if (t < params.attack + params.decay + params.sustain) {
+        env = 0.7;
+      } else {
+        const relProgress = (t - params.attack - params.decay - params.sustain) / Math.max(1e-3, params.release);
+        env = Math.max(0, 0.7 * (1 - relProgress));
+      }
+      const finalVal = Math.max(-32767, Math.min(32767, Math.floor(sample * env * params.volume * 28e3)));
+      buffer[i] = finalVal;
+    }
+    const wavHeader = new ArrayBuffer(44);
+    const view = new DataView(wavHeader);
+    view.setUint32(0, 1380533830, false);
+    view.setUint32(4, 36 + numSamples * 2, true);
+    view.setUint32(8, 1463899717, false);
+    view.setUint32(12, 1718449184, false);
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    view.setUint32(36, 1684108385, false);
+    view.setUint32(40, numSamples * 2, true);
+    return new Blob([wavHeader, buffer], { type: "audio/wav" });
+  }
+  playTone(freq, duration, type = "sine", vol = 0.3, channelId = 0) {
+    this.initCtx();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t);
+    gain.gain.setValueAtTime(vol, t);
+    gain.gain.linearRampToValueAtTime(1e-3, t + duration);
+    osc.connect(gain);
+    gain.connect(this.masterGain || this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + duration);
+    return {
+      id: channelId,
+      soundId: 0,
+      gainNode: gain,
+      oscillator: osc,
+      baseFrequency: freq,
+      startTime: t,
+      duration
+    };
+  }
+  playMusicVoice(freq, duration, type, vol, channelId, soundId) {
+    this.initCtx();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    const safeFreq = Math.max(40, Math.min(4e3, freq));
+    const safeVol = Math.max(5e-3, Math.min(0.45, vol));
+    osc.type = type;
+    osc.frequency.setValueAtTime(safeFreq, t);
+    gain.gain.setValueAtTime(1e-4, t);
+    gain.gain.linearRampToValueAtTime(safeVol, t + 0.012);
+    gain.gain.setValueAtTime(safeVol * 0.78, t + Math.max(0.03, duration * 0.45));
+    gain.gain.exponentialRampToValueAtTime(1e-4, t + duration);
+    osc.connect(gain);
+    gain.connect(this.masterGain || this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + duration + 0.01);
+    return {
+      id: channelId,
+      soundId,
+      gainNode: gain,
+      oscillator: osc,
+      baseFrequency: safeFreq,
+      startTime: t,
+      duration
+    };
+  }
+  playPercTick(vol, pitch, channelId) {
+    this.initCtx();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const duration = 0.055;
+    const bufferSize = Math.max(128, Math.floor(this.ctx.sampleRate * duration));
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+    }
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = pitch < 0.8 ? "lowpass" : "highpass";
+    filter.frequency.setValueAtTime(pitch < 0.8 ? 320 : 2400 * pitch, t);
+    const gain = this.ctx.createGain();
+    const safeVol = Math.max(5e-3, Math.min(0.4, vol));
+    gain.gain.setValueAtTime(safeVol, t);
+    gain.gain.exponentialRampToValueAtTime(1e-4, t + duration);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain || this.ctx.destination);
+    noise.start(t);
+    return {
+      id: channelId,
+      soundId: 16,
+      gainNode: gain,
+      sourceNode: noise,
+      baseFrequency: 1e3,
+      startTime: t,
+      duration
+    };
+  }
+  /**
+   * Plays a validated synthesizer tone using the shared WebAudio context & master gain.
+   */
+  playSynthTone(waveform, freqHz, durationMs, volNorm) {
+    if (this.isMuted) return 0;
+    try {
+      this.initCtx();
+      if (!this.ctx) return 0;
+      const channelId = this.nextChannelId++;
+      const safeVol = Math.max(5e-3, Math.min(0.65, Number.isFinite(volNorm) ? volNorm : 0.35));
+      const safeFreq = Math.max(30, Math.min(4e3, Number.isFinite(freqHz) ? freqHz : 440));
+      const durSec = Math.max(0.02, Math.min(2.5, (Number.isFinite(durationMs) ? durationMs : 180) / 1e3));
+      let channel;
+      if (waveform === "noise") {
+        channel = this.playCustomSound(
+          {
+            id: 0,
+            name: "synth_noise",
+            waveform: "noise",
+            attack: Math.min(0.02, durSec * 0.15),
+            decay: Math.min(0.08, durSec * 0.3),
+            sustain: Math.max(0.01, durSec * 0.35),
+            release: Math.max(0.02, durSec * 0.2),
+            frequency: safeFreq,
+            pitchSlide: 0,
+            vibratoDepth: 0,
+            vibratoSpeed: 0,
+            volume: safeVol,
+            filterCutoff: Math.max(300, Math.min(12e3, safeFreq * 2))
+          },
+          channelId
+        );
+      } else {
+        channel = this.playMusicVoice(safeFreq, durSec, waveform, safeVol, channelId, 13);
+      }
+      if (channel) {
+        this.activeChannels.set(channelId, channel);
+        setTimeout(() => {
+          this.activeChannels.delete(channelId);
+        }, (channel.duration + 0.1) * 1e3);
+      }
+      return channelId;
+    } catch {
+      return 0;
+    }
+  }
+  /**
+   * Plays procedural retro drum hits ("kick" | "snare" | "hihat")
+   */
+  playDrumHit(kind, volNorm) {
+    if (this.isMuted) return 0;
+    try {
+      this.initCtx();
+      if (!this.ctx) return 0;
+      const channelId = this.nextChannelId++;
+      const safeVol = Math.max(0.01, Math.min(0.75, Number.isFinite(volNorm) ? volNorm : 0.45));
+      const t = this.ctx.currentTime;
+      let channel;
+      if (kind === "kick") {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(150, t);
+        osc.frequency.exponentialRampToValueAtTime(42, t + 0.14);
+        gain.gain.setValueAtTime(safeVol * 0.7, t);
+        gain.gain.exponentialRampToValueAtTime(1e-3, t + 0.16);
+        osc.connect(gain);
+        gain.connect(this.masterGain || this.ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.17);
+        channel = {
+          id: channelId,
+          soundId: 16,
+          gainNode: gain,
+          oscillator: osc,
+          baseFrequency: 150,
+          startTime: t,
+          duration: 0.17
+        };
+      } else if (kind === "snare") {
+        channel = this.playPercTick(safeVol * 0.55, 0.7, channelId);
+      } else {
+        channel = this.playPercTick(safeVol * 0.4, 1.35, channelId);
+      }
+      if (channel) {
+        this.activeChannels.set(channelId, channel);
+        setTimeout(() => {
+          this.activeChannels.delete(channelId);
+        }, (channel.duration + 0.1) * 1e3);
+      }
+      return channelId;
+    } catch {
+      return 0;
+    }
+  }
+};
+var soundEngine = new SoundEngine();
+
+// src/engine/audioPrecodeLibrary.ts
+var AUDIO_PRECODE_FUNCTION_SPECS = {
+  play_music_loop: {
+    name: "play_music_loop",
+    minArgs: 0,
+    maxArgs: 3,
+    description: "Inicia un bucle musical chiptune por estilo o desde una URL de audio con volumen/BPM validados.",
+    example: 'play_music_loop("arcade", 120, 65);',
+    params: [
+      {
+        name: "estilo_o_url",
+        type: "string_or_number",
+        defaultValue: "arcade",
+        allowedStrings: ["arcade", "adventure", "boss", "dungeon", "synthwave"],
+        autoQuoteBareString: true
+      },
+      { name: "bpm_o_volumen", type: "number", defaultValue: 120, min: 0, max: 240 },
+      { name: "volumen_o_rate", type: "number", defaultValue: 65, min: 0, max: 100 }
+    ]
+  },
+  stop_music_loop: {
+    name: "stop_music_loop",
+    minArgs: 0,
+    maxArgs: 0,
+    description: "Detiene inmediatamente el bucle musical activo.",
+    example: "stop_music_loop();",
+    params: []
+  },
+  set_music_tempo: {
+    name: "set_music_tempo",
+    minArgs: 1,
+    maxArgs: 1,
+    description: "Ajusta el tempo en BPM (40..240) del bucle musical activo.",
+    example: "set_music_tempo(140);",
+    params: [{ name: "bpm", type: "number", required: true, defaultValue: 120, min: 40, max: 240 }]
+  },
+  is_music_loop_playing: {
+    name: "is_music_loop_playing",
+    minArgs: 0,
+    maxArgs: 0,
+    description: "Devuelve 1 si hay un bucle musical reproduci\xE9ndose o 0 si est\xE1 detenido.",
+    example: "IF (is_music_loop_playing() == 1) ... END",
+    params: []
+  },
+  sfx_explosion: {
+    name: "sfx_explosion",
+    minArgs: 0,
+    maxArgs: 2,
+    description: "Dispara un efecto de explosi\xF3n retro con volumen (0..100) y tono (32..1024).",
+    example: "sfx_explosion(90, 256);",
+    params: [
+      { name: "volumen", type: "number", defaultValue: 90, min: 0, max: 100 },
+      { name: "tono", type: "number", defaultValue: 256, min: 32, max: 1024 }
+    ]
+  },
+  sfx_laser: {
+    name: "sfx_laser",
+    minArgs: 0,
+    maxArgs: 2,
+    description: "Dispara un efecto l\xE1ser arcade con par\xE1metros validados.",
+    example: "sfx_laser(80, 320);",
+    params: [
+      { name: "volumen", type: "number", defaultValue: 80, min: 0, max: 100 },
+      { name: "tono", type: "number", defaultValue: 256, min: 32, max: 1024 }
+    ]
+  },
+  sfx_hit: {
+    name: "sfx_hit",
+    minArgs: 0,
+    maxArgs: 2,
+    description: "Dispara un efecto de impacto/da\xF1o validado.",
+    example: "sfx_hit(85, 220);",
+    params: [
+      { name: "volumen", type: "number", defaultValue: 85, min: 0, max: 100 },
+      { name: "tono", type: "number", defaultValue: 256, min: 32, max: 1024 }
+    ]
+  },
+  sfx_coin: {
+    name: "sfx_coin",
+    minArgs: 0,
+    maxArgs: 2,
+    description: "Dispara un efecto cl\xE1sico de moneda o gema recolectada.",
+    example: "sfx_coin(85, 256);",
+    params: [
+      { name: "volumen", type: "number", defaultValue: 85, min: 0, max: 100 },
+      { name: "tono", type: "number", defaultValue: 256, min: 32, max: 1024 }
+    ]
+  },
+  sfx_jump: {
+    name: "sfx_jump",
+    minArgs: 0,
+    maxArgs: 2,
+    description: "Dispara un efecto de salto arcade.",
+    example: "sfx_jump(80, 256);",
+    params: [
+      { name: "volumen", type: "number", defaultValue: 80, min: 0, max: 100 },
+      { name: "tono", type: "number", defaultValue: 256, min: 32, max: 1024 }
+    ]
+  },
+  sfx_powerup: {
+    name: "sfx_powerup",
+    minArgs: 0,
+    maxArgs: 2,
+    description: "Dispara un efecto de mejora o power-up.",
+    example: "sfx_powerup(85, 320);",
+    params: [
+      { name: "volumen", type: "number", defaultValue: 85, min: 0, max: 100 },
+      { name: "tono", type: "number", defaultValue: 256, min: 32, max: 1024 }
+    ]
+  },
+  sfx_blip: {
+    name: "sfx_blip",
+    minArgs: 0,
+    maxArgs: 2,
+    description: "Dispara un blip corto ideal para men\xFAs o di\xE1logos RPG.",
+    example: "sfx_blip(65, 256);",
+    params: [
+      { name: "volumen", type: "number", defaultValue: 70, min: 0, max: 100 },
+      { name: "tono", type: "number", defaultValue: 256, min: 32, max: 1024 }
+    ]
+  },
+  sfx_synth: {
+    name: "sfx_synth",
+    minArgs: 0,
+    maxArgs: 4,
+    description: "Sintetiza un efecto WebAudio (freq Hz, duraci\xF3n en segundos o ms, onda y volumen).",
+    example: "sfx_synth(440, 0.2);",
+    params: [
+      { name: "frecuencia_hz", type: "number", defaultValue: 440, min: 20, max: 4e3 },
+      { name: "duracion", type: "number", defaultValue: 0.2, min: 0.015, max: 5e3 },
+      {
+        name: "onda",
+        type: "string_or_number",
+        defaultValue: "square",
+        allowedStrings: ["square", "triangle", "sawtooth", "sine"],
+        autoQuoteBareString: true
+      },
+      { name: "volumen", type: "number", defaultValue: 65, min: 0, max: 100 }
+    ]
+  },
+  synth_tone: {
+    name: "synth_tone",
+    minArgs: 0,
+    maxArgs: 4,
+    description: "Sintetiza un tono b\xE1sico (square, triangle, sawtooth, sine, noise) con frecuencia en Hz y duraci\xF3n en ms.",
+    example: 'synth_tone("square", 440, 180, 65);',
+    params: [
+      {
+        name: "onda",
+        type: "string_or_number",
+        defaultValue: "square",
+        allowedStrings: ["square", "triangle", "sawtooth", "sine", "noise"],
+        autoQuoteBareString: true
+      },
+      { name: "frecuencia_hz", type: "number", defaultValue: 440, min: 30, max: 4e3 },
+      { name: "duracion_ms", type: "number", defaultValue: 180, min: 20, max: 2500 },
+      { name: "volumen", type: "number", defaultValue: 65, min: 0, max: 100 }
+    ]
+  },
+  synth_note: {
+    name: "synth_note",
+    minArgs: 1,
+    maxArgs: 4,
+    description: 'Reproduce una nota musical ("A4", "C5"), nota MIDI (21..127) o tono DIV (256=440Hz).',
+    example: 'synth_note("A4", "square", 65, 200);',
+    params: [
+      { name: "nota", type: "string_or_number", required: true, defaultValue: 256, autoQuoteBareString: true },
+      {
+        name: "onda",
+        type: "string_or_number",
+        defaultValue: "square",
+        allowedStrings: ["square", "triangle", "sawtooth", "sine", "noise"],
+        autoQuoteBareString: true
+      },
+      { name: "volumen", type: "number", defaultValue: 65, min: 0, max: 100 },
+      { name: "duracion_ms", type: "number", defaultValue: 180, min: 20, max: 2500 }
+    ]
+  },
+  synth_arpeggio: {
+    name: "synth_arpeggio",
+    minArgs: 1,
+    maxArgs: 4,
+    description: "Toca un paso de arpegio chiptune sobre una frecuencia base DIV o nota.",
+    example: 'synth_arpeggio(256, paso, "square", 60);',
+    params: [
+      { name: "nota_base", type: "string_or_number", required: true, defaultValue: 256 },
+      { name: "paso", type: "number", defaultValue: 0, min: 0, max: 4096 },
+      {
+        name: "onda",
+        type: "string_or_number",
+        defaultValue: "square",
+        allowedStrings: ["square", "triangle", "sawtooth", "sine", "noise"],
+        autoQuoteBareString: true
+      },
+      { name: "volumen", type: "number", defaultValue: 60, min: 0, max: 100 }
+    ]
+  },
+  synth_drum: {
+    name: "synth_drum",
+    minArgs: 0,
+    maxArgs: 2,
+    description: 'Sintetiza percusi\xF3n retro ("kick", "snare", "hihat") con volumen validado.',
+    example: 'synth_drum("kick", 80);',
+    params: [
+      {
+        name: "tipo",
+        type: "string_or_number",
+        defaultValue: "kick",
+        allowedStrings: ["kick", "snare", "hihat"],
+        autoQuoteBareString: true
+      },
+      { name: "volumen", type: "number", defaultValue: 75, min: 0, max: 100 }
+    ]
+  },
+  seq_create: {
+    name: "seq_create",
+    minArgs: 0,
+    maxArgs: 2,
+    description: "Crea un secuenciador por pasos (4..64 pasos) a un tempo BPM y devuelve su ID.",
+    example: "seq_id = seq_create(16, 128);",
+    params: [
+      { name: "pasos", type: "number", defaultValue: 16, min: 4, max: 64 },
+      { name: "bpm", type: "number", defaultValue: 120, min: 40, max: 240 }
+    ]
+  },
+  seq_set_step: {
+    name: "seq_set_step",
+    minArgs: 3,
+    maxArgs: 5,
+    description: "Asigna nota, onda y volumen a un paso espec\xEDfico de un secuenciador creado.",
+    example: 'seq_set_step(1, 0, "A4", "square", 65);',
+    params: [
+      { name: "seq_id", type: "number", required: true, defaultValue: 1, min: 1, max: 64 },
+      { name: "paso", type: "number", required: true, defaultValue: 0, min: 0, max: 63 },
+      { name: "nota", type: "string_or_number", required: true, defaultValue: 256, autoQuoteBareString: true },
+      {
+        name: "onda",
+        type: "string_or_number",
+        defaultValue: "square",
+        allowedStrings: ["square", "triangle", "sawtooth", "sine", "noise"],
+        autoQuoteBareString: true
+      },
+      { name: "volumen", type: "number", defaultValue: 65, min: 0, max: 100 }
+    ]
+  },
+  seq_step: {
+    name: "seq_step",
+    minArgs: 1,
+    maxArgs: 3,
+    description: "Ejecuta manualmente un paso del secuenciador dentro de un LOOP DIV.",
+    example: "seq_step(1, paso_actual, 70);",
+    params: [
+      { name: "seq_id", type: "number", required: true, defaultValue: 1, min: 1, max: 64 },
+      { name: "paso", type: "number", defaultValue: 0, min: 0, max: 1e5 },
+      { name: "volumen", type: "number", defaultValue: 65, min: 0, max: 100 }
+    ]
+  },
+  seq_play_pattern: {
+    name: "seq_play_pattern",
+    minArgs: 1,
+    maxArgs: 4,
+    description: 'Reproduce un paso desde una cadena de patr\xF3n CSV (ej. "256,0,304,384" o "A4,0,C5,E5").',
+    example: 'seq_play_pattern("256,0,304,384,342,0,228,192", paso, "square", 65);',
+    params: [
+      { name: "patron", type: "string", required: true, defaultValue: "256,0,304,384" },
+      { name: "paso", type: "number", defaultValue: 0, min: 0, max: 1e5 },
+      {
+        name: "onda",
+        type: "string_or_number",
+        defaultValue: "square",
+        allowedStrings: ["square", "triangle", "sawtooth", "sine", "noise"],
+        autoQuoteBareString: true
+      },
+      { name: "volumen", type: "number", defaultValue: 65, min: 0, max: 100 }
+    ]
+  },
+  seq_start: {
+    name: "seq_start",
+    minArgs: 0,
+    maxArgs: 1,
+    description: "Inicia la reproducci\xF3n autom\xE1tica en segundo plano de un secuenciador creado.",
+    example: "seq_start(1);",
+    params: [{ name: "seq_id", type: "number", defaultValue: 1, min: 1, max: 64 }]
+  },
+  seq_stop: {
+    name: "seq_stop",
+    minArgs: 0,
+    maxArgs: 1,
+    description: "Detiene un secuenciador por ID o todos si no se pasa argumento.",
+    example: "seq_stop(1);",
+    params: [{ name: "seq_id", type: "number", defaultValue: 0, min: 0, max: 64 }]
+  }
+};
+var AUDIO_PRECODE_FUNCTION_NAMES = Object.keys(AUDIO_PRECODE_FUNCTION_SPECS);
+var NOTE_SEMITONE_OFFSETS = {
+  C: -9,
+  "C#": -8,
+  DB: -8,
+  D: -7,
+  "D#": -6,
+  EB: -6,
+  E: -5,
+  F: -4,
+  "F#": -3,
+  GB: -3,
+  G: -2,
+  "G#": -1,
+  AB: -1,
+  A: 0,
+  "A#": 1,
+  BB: 1,
+  B: 2
+};
+function clampNum(val, min, max, fallback) {
+  const num = typeof val === "number" ? val : Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, num));
+}
+function sanitizeVolume(volume, fallback = 80) {
+  return Math.round(clampNum(volume, 0, 100, fallback));
+}
+function sanitizePitch(pitch, fallback = 256) {
+  return Math.round(clampNum(pitch, 32, 1024, fallback));
+}
+function sanitizeBpm(bpm, fallback = 120) {
+  return Math.round(clampNum(bpm, 40, 240, fallback));
+}
+function sanitizeAudioLoopStyle(style) {
+  if (typeof style === "number") {
+    if (style === 2) return "adventure";
+    if (style === 3) return "boss";
+    if (style === 4) return "dungeon";
+    if (style === 5) return "synthwave";
+    return "arcade";
+  }
+  const s = String(style || "arcade").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (s === "2" || s.includes("advent") || s.includes("avent") || s.includes("rpg") || s.includes("chill")) {
+    return "adventure";
+  }
+  if (s === "3" || s.includes("boss") || s.includes("jefe") || s.includes("accion") || s.includes("batalla")) {
+    return "boss";
+  }
+  if (s === "4" || s.includes("dung") || s.includes("mazm") || s.includes("horror") || s.includes("terror")) {
+    return "dungeon";
+  }
+  if (s === "5" || s.includes("synth") || s.includes("cyber") || s.includes("neon")) {
+    return "synthwave";
+  }
+  return "arcade";
+}
+function sanitizeWaveform(waveform) {
+  if (typeof waveform === "number") {
+    const idx = Math.abs(Math.floor(waveform)) % 5;
+    return ["square", "triangle", "sawtooth", "sine", "noise"][idx];
+  }
+  const w = String(waveform || "square").trim().toLowerCase();
+  if (w === "triangle" || w === "tri" || w === "triangular" || w === "1") return "triangle";
+  if (w === "sawtooth" || w === "saw" || w === "sierra" || w === "2") return "sawtooth";
+  if (w === "sine" || w === "sin" || w === "seno" || w === "3") return "sine";
+  if (w === "noise" || w === "ruido" || w === "4") return "noise";
+  return "square";
+}
+function sanitizeDrumKind(drum) {
+  if (typeof drum === "number") {
+    const idx = Math.abs(Math.floor(drum)) % 3;
+    return ["kick", "snare", "hihat"][idx];
+  }
+  const d = String(drum || "kick").trim().toLowerCase();
+  if (d.includes("snare") || d.includes("caja") || d === "1") return "snare";
+  if (d.includes("hat") || d.includes("plat") || d === "2") return "hihat";
+  return "kick";
+}
+function resolveNoteToHz(noteOrPitch, fallbackHz = 440) {
+  if (noteOrPitch === null || noteOrPitch === void 0) return fallbackHz;
+  if (typeof noteOrPitch === "number") {
+    if (!Number.isFinite(noteOrPitch) || noteOrPitch <= 0) return 0;
+    if (noteOrPitch >= 21 && noteOrPitch <= 127) {
+      return 440 * Math.pow(2, (noteOrPitch - 69) / 12);
+    }
+    const normalized = Math.max(0.15, Math.min(4, noteOrPitch / 256));
+    return 440 * normalized;
+  }
+  const raw = String(noteOrPitch).trim();
+  if (!raw || raw === "0" || raw === "-" || raw.toLowerCase() === "r" || raw.toLowerCase() === "rest") {
+    return 0;
+  }
+  const num = Number(raw);
+  if (Number.isFinite(num)) {
+    return resolveNoteToHz(num, fallbackHz);
+  }
+  const noteMatch = raw.toUpperCase().match(/^([A-G])([#B]?)(-?\d)$/);
+  if (noteMatch) {
+    const key = `${noteMatch[1]}${noteMatch[2]}`;
+    const octave = parseInt(noteMatch[3], 10);
+    const semi = NOTE_SEMITONE_OFFSETS[key];
+    if (semi !== void 0) {
+      const midi = (octave + 1) * 12 + 9 + semi;
+      return 440 * Math.pow(2, (midi - 69) / 12);
+    }
+  }
+  return fallbackHz;
+}
+var MUSIC_PATTERNS = {
+  arcade: {
+    lead: [256, 0, 304, 0, 384, 0, 342, 0, 256, 0, 304, 0, 228, 0, 192, 0],
+    bass: [128, 0, 0, 0, 128, 0, 0, 0, 152, 0, 0, 0, 114, 0, 0, 0],
+    leadVoice: 13,
+    percSteps: "offbeat"
+  },
+  adventure: {
+    lead: [256, 0, 304, 0, 342, 0, 384, 0, 342, 0, 304, 0, 228, 0, 256, 0],
+    bass: [128, 0, 0, 0, 0, 0, 0, 0, 152, 0, 0, 0, 114, 0, 0, 0],
+    leadVoice: 15,
+    percSteps: "sparse"
+  },
+  boss: {
+    lead: [192, 228, 256, 304, 192, 228, 287, 256, 192, 228, 256, 304, 342, 304, 256, 228],
+    bass: [114, 0, 114, 0, 128, 0, 114, 0, 114, 0, 114, 0, 152, 0, 128, 0],
+    leadVoice: 13,
+    percSteps: "driving"
+  },
+  dungeon: {
+    lead: [192, 0, 0, 203, 0, 0, 192, 0, 171, 0, 0, 152, 0, 0, 143, 0],
+    bass: [96, 0, 0, 0, 0, 0, 0, 0, 86, 0, 0, 0, 0, 0, 0, 0],
+    leadVoice: 15,
+    percSteps: "sparse"
+  },
+  synthwave: {
+    lead: [256, 384, 304, 384, 256, 384, 342, 384, 228, 342, 287, 342, 228, 304, 256, 192],
+    bass: [128, 128, 0, 128, 128, 128, 0, 128, 114, 114, 0, 114, 152, 152, 0, 128],
+    leadVoice: 13,
+    percSteps: "driving"
+  }
+};
+var AudioPrecodeEngine = class {
+  constructor() {
+    this.loopTimer = null;
+    this.loopState = {
+      active: false,
+      style: "arcade",
+      bpm: 120,
+      volume: 65,
+      step: 0,
+      lastNotePitch: 256
+    };
+    this.sequencers = /* @__PURE__ */ new Map();
+    this.seqTimers = /* @__PURE__ */ new Map();
+    this.nextSeqId = 1;
+  }
+  getLoopSnapshot() {
+    return { ...this.loopState };
+  }
+  isMusicLoopPlaying() {
+    return this.loopState.active ? 1 : 0;
+  }
+  startLoopInterval() {
+    if (this.loopTimer !== null) {
+      clearInterval(this.loopTimer);
+      this.loopTimer = null;
+    }
+    const stepMs = Math.max(45, Math.round(6e4 / this.loopState.bpm / 4));
+    this.loopTimer = setInterval(() => {
+      if (!this.loopState.active) return;
+      const pattern = MUSIC_PATTERNS[this.loopState.style] || MUSIC_PATTERNS.arcade;
+      const s = this.loopState.step % 16;
+      const volScale = this.loopState.volume / 100;
+      const lead = pattern.lead[s] || 0;
+      const bass = pattern.bass[s] || 0;
+      if (lead > 0) {
+        soundEngine.playSound(pattern.leadVoice, Math.round(72 * volScale), lead);
+        this.loopState.lastNotePitch = lead;
+      }
+      if (bass > 0) {
+        soundEngine.playSound(14, Math.round(80 * volScale), bass);
+      }
+      if (pattern.percSteps === "driving") {
+        if (s % 4 === 0) soundEngine.playDrumHit("kick", 0.55 * volScale);
+        else if (s % 4 === 2) soundEngine.playDrumHit("snare", 0.45 * volScale);
+        else soundEngine.playDrumHit("hihat", 0.25 * volScale);
+      } else if (pattern.percSteps === "offbeat" && s % 4 === 2) {
+        soundEngine.playSound(16, Math.round(42 * volScale), 256);
+      } else if (pattern.percSteps === "sparse" && s % 8 === 4) {
+        soundEngine.playSound(16, Math.round(28 * volScale), 200);
+      }
+      this.loopState.step = (s + 1) % 16;
+    }, stepMs);
+  }
+  playMusicLoop(style = "arcade", bpm = 120, volume = 65) {
+    const safeStyle = sanitizeAudioLoopStyle(style);
+    const defaultBpm = safeStyle === "boss" ? 150 : safeStyle === "adventure" ? 100 : 120;
+    const safeBpm = sanitizeBpm(bpm, defaultBpm);
+    const safeVol = sanitizeVolume(volume, 65);
+    this.loopState = {
+      active: true,
+      style: safeStyle,
+      bpm: safeBpm,
+      volume: safeVol,
+      step: 0,
+      lastNotePitch: 256
+    };
+    if (typeof window !== "undefined") {
+      this.startLoopInterval();
+    }
+    return 1;
+  }
+  stopMusicLoop() {
+    if (this.loopTimer !== null) {
+      clearInterval(this.loopTimer);
+      this.loopTimer = null;
+    }
+    this.loopState.active = false;
+    return 0;
+  }
+  setMusicTempo(bpm = 120) {
+    const safeBpm = sanitizeBpm(bpm, this.loopState.bpm || 120);
+    this.loopState.bpm = safeBpm;
+    if (this.loopState.active && typeof window !== "undefined") {
+      this.startLoopInterval();
+    }
+    return safeBpm;
+  }
+  // Validated SFX shortcuts
+  sfxExplosion(volume = 90, pitch = 256) {
+    return soundEngine.playSound(2, sanitizeVolume(volume, 90), sanitizePitch(pitch, 256));
+  }
+  sfxLaser(volume = 80, pitch = 256) {
+    return soundEngine.playSound(1, sanitizeVolume(volume, 80), sanitizePitch(pitch, 256));
+  }
+  sfxHit(volume = 85, pitch = 256) {
+    return soundEngine.playSound(3, sanitizeVolume(volume, 85), sanitizePitch(pitch, 256));
+  }
+  sfxCoin(volume = 85, pitch = 256) {
+    return soundEngine.playSound(4, sanitizeVolume(volume, 85), sanitizePitch(pitch, 256));
+  }
+  sfxJump(volume = 80, pitch = 256) {
+    return soundEngine.playSound(5, sanitizeVolume(volume, 80), sanitizePitch(pitch, 256));
+  }
+  sfxPowerup(volume = 85, pitch = 256) {
+    return soundEngine.playSound(6, sanitizeVolume(volume, 85), sanitizePitch(pitch, 256));
+  }
+  sfxBlip(volume = 70, pitch = 256) {
+    return soundEngine.playSound(7, sanitizeVolume(volume, 70), sanitizePitch(pitch, 256));
+  }
+  // Basic Synthesizers
+  synthTone(waveform = "square", freqHz = 440, durationMs = 180, volume = 65) {
+    const wf = sanitizeWaveform(waveform);
+    const freq = clampNum(freqHz, 30, 4e3, 440);
+    const dur = clampNum(durationMs, 20, 2500, 180);
+    const vol = sanitizeVolume(volume, 65) / 100;
+    return soundEngine.playSynthTone(wf, freq, dur, vol * 0.45);
+  }
+  synthNote(noteOrPitch = 256, waveform = "square", volume = 65, durationMs = 180) {
+    const hz = resolveNoteToHz(noteOrPitch, 440);
+    if (hz <= 0) return 0;
+    return this.synthTone(waveform, hz, durationMs, volume);
+  }
+  synthArpeggio(baseFreq = 256, stepIndex = 0, waveform = "square", volume = 60) {
+    const baseHz = resolveNoteToHz(baseFreq, 440);
+    if (baseHz <= 0) return 0;
+    const ratios = [1, 1.189207, 1.498307, 2];
+    const idx = Math.abs(Math.floor(clampNum(stepIndex, 0, 1e5, 0))) % ratios.length;
+    return this.synthTone(waveform, baseHz * ratios[idx], 130, volume);
+  }
+  synthDrum(drumType = "kick", volume = 75) {
+    const kind = sanitizeDrumKind(drumType);
+    const vol = sanitizeVolume(volume, 75) / 100;
+    return soundEngine.playDrumHit(kind, vol);
+  }
+  // Step Sequencers
+  seqCreate(steps = 16, bpm = 120) {
+    const safeSteps = Math.round(clampNum(steps, 4, 64, 16));
+    const safeBpm = sanitizeBpm(bpm, 120);
+    const id = this.nextSeqId++;
+    this.sequencers.set(id, {
+      id,
+      steps: safeSteps,
+      bpm: safeBpm,
+      currentStep: 0,
+      pattern: new Array(safeSteps).fill(null)
+    });
+    return id;
+  }
+  ensureSequencer(seqId) {
+    const id = Math.max(1, Math.round(clampNum(seqId, 1, 64, 1)));
+    let seq = this.sequencers.get(id);
+    if (!seq) {
+      seq = {
+        id,
+        steps: 16,
+        bpm: 120,
+        currentStep: 0,
+        pattern: new Array(16).fill(null)
+      };
+      this.sequencers.set(id, seq);
+    }
+    return seq;
+  }
+  seqSetStep(seqId = 1, stepIndex = 0, noteOrPitch = 256, waveform = "square", volume = 65) {
+    const seq = this.ensureSequencer(seqId);
+    const idx = Math.abs(Math.floor(clampNum(stepIndex, 0, 1e5, 0))) % seq.steps;
+    const hz = resolveNoteToHz(noteOrPitch, 0);
+    if (hz <= 0) {
+      seq.pattern[idx] = null;
+      return 0;
+    }
+    seq.pattern[idx] = {
+      note: hz,
+      waveform: sanitizeWaveform(waveform),
+      volume: sanitizeVolume(volume, 65)
+    };
+    return 1;
+  }
+  seqStep(seqId = 1, stepIndex = 0, volumeOverride) {
+    const seq = this.ensureSequencer(seqId);
+    const idx = Math.abs(Math.floor(clampNum(stepIndex, 0, 1e5, 0))) % seq.steps;
+    const cell = seq.pattern[idx];
+    if (!cell) return 0;
+    const vol = volumeOverride !== void 0 ? sanitizeVolume(volumeOverride, cell.volume) : cell.volume;
+    return this.synthTone(cell.waveform, cell.note, 150, vol);
+  }
+  seqPlayPattern(pattern = "256,0,304,384", stepIndex = 0, waveform = "square", volume = 65) {
+    const tokens = String(pattern || "256,0,304,384").split(/[\s,|]+/).map((s) => s.trim()).filter(Boolean);
+    if (tokens.length === 0) return 0;
+    const idx = Math.abs(Math.floor(clampNum(stepIndex, 0, 1e5, 0))) % tokens.length;
+    const hz = resolveNoteToHz(tokens[idx], 0);
+    if (hz <= 0) return 0;
+    return this.synthTone(waveform, hz, 160, volume);
+  }
+  seqStart(seqId = 1) {
+    const seq = this.ensureSequencer(seqId);
+    this.seqStop(seq.id);
+    if (typeof window === "undefined") return 1;
+    const stepMs = Math.max(45, Math.round(6e4 / seq.bpm / 4));
+    const timer = setInterval(() => {
+      this.seqStep(seq.id, seq.currentStep);
+      seq.currentStep = (seq.currentStep + 1) % seq.steps;
+    }, stepMs);
+    this.seqTimers.set(seq.id, timer);
+    return 1;
+  }
+  seqStop(seqId) {
+    if (seqId === void 0 || seqId === null || Number(seqId) <= 0) {
+      this.seqTimers.forEach((t2) => clearInterval(t2));
+      this.seqTimers.clear();
+      return 0;
+    }
+    const id = Math.round(Number(seqId));
+    const t = this.seqTimers.get(id);
+    if (t !== void 0) {
+      clearInterval(t);
+      this.seqTimers.delete(id);
+    }
+    return 0;
+  }
+  stopAllLoops() {
+    this.stopMusicLoop();
+    this.seqStop();
+  }
+};
+var audioPrecodeEngine = new AudioPrecodeEngine();
+function splitTopLevelArgs(argsRaw) {
+  const trimmed = argsRaw.trim();
+  if (!trimmed) return [];
+  const args = [];
+  let cur = "";
+  let depth = 0;
+  let quote = null;
+  for (let i = 0; i < argsRaw.length; i++) {
+    const ch = argsRaw[i];
+    const prev = i > 0 ? argsRaw[i - 1] : "";
+    if (quote) {
+      cur += ch;
+      if (ch === quote && prev !== "\\") {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === "(" || ch === "[") {
+      depth++;
+      cur += ch;
+      continue;
+    }
+    if (ch === ")" || ch === "]") {
+      if (depth > 0) depth--;
+      cur += ch;
+      continue;
+    }
+    if (ch === "," && depth === 0) {
+      args.push(cur.trim());
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  args.push(cur.trim());
+  return args;
+}
+function scanAudioPrecodeCalls(code) {
+  const results = [];
+  const src = code || "";
+  if (!src) return results;
+  let line = 1;
+  let lineStart = 0;
+  let i = 0;
+  let quote = null;
+  const lineAt = (idx) => {
+    const slice = src.slice(0, idx);
+    const parts = slice.split("\n");
+    return { line: parts.length, col: parts[parts.length - 1].length + 1 };
+  };
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === "\n") {
+      line++;
+      lineStart = i + 1;
+      i++;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote && src[i - 1] !== "\\") {
+        quote = null;
+      }
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      i++;
+      continue;
+    }
+    if (ch === "/" && src[i + 1] === "/") {
+      while (i < src.length && src[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && src[i + 1] === "*") {
+      i += 2;
+      while (i < src.length && !(src[i] === "*" && src[i + 1] === "/")) {
+        if (src[i] === "\n") line++;
+        i++;
+      }
+      i += 2;
+      continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      const start = i;
+      while (i < src.length && /[A-Za-z0-9_]/.test(src[i])) i++;
+      const ident = src.slice(start, i);
+      const low = ident.toLowerCase();
+      const spec = AUDIO_PRECODE_FUNCTION_SPECS[low];
+      if (!spec) continue;
+      let ws = i;
+      while (ws < src.length && /[ \t]/.test(src[ws])) ws++;
+      if (src[ws] !== "(") continue;
+      const beforeCtx = src.slice(Math.max(0, start - 20), start);
+      const isDeclaration = /\b(?:PROCESS|FUNCTION)\s+$/i.test(beforeCtx);
+      let depth = 1;
+      let j = ws + 1;
+      let innerQuote = null;
+      while (j < src.length && depth > 0) {
+        const jc = src[j];
+        if (innerQuote) {
+          if (jc === innerQuote && src[j - 1] !== "\\") innerQuote = null;
+        } else if (jc === '"' || jc === "'") {
+          innerQuote = jc;
+        } else if (jc === "(") {
+          depth++;
+        } else if (jc === ")") {
+          depth--;
+          if (depth === 0) break;
+        }
+        j++;
+      }
+      if (depth === 0) {
+        const argsRaw = src.slice(ws + 1, j);
+        const pos = lineAt(start);
+        results.push({
+          fnName: low,
+          spec,
+          startIndex: start,
+          endIndex: j + 1,
+          argsStartIndex: ws + 1,
+          argsEndIndex: j,
+          argsRaw,
+          args: splitTopLevelArgs(argsRaw),
+          line: pos.line,
+          column: pos.col,
+          isDeclaration
+        });
+        i = j + 1;
+        continue;
+      }
+    }
+    i++;
+  }
+  void line;
+  void lineStart;
+  return results;
+}
+function validateDivAudioCalls(code) {
+  const diagnostics = [];
+  const calls = scanAudioPrecodeCalls(code);
+  for (const call of calls) {
+    if (call.isDeclaration) continue;
+    const { spec, args, line, column } = call;
+    if (args.some((a) => a === "")) {
+      diagnostics.push({
+        line,
+        column,
+        severity: "error",
+        message: `Llamada a '${spec.name}()' en l\xEDnea ${line} tiene una coma suelta o argumento vac\xEDo. Ejemplo v\xE1lido: ${spec.example}`,
+        rule: "audio-empty-arg"
+      });
+      continue;
+    }
+    if (args.length < spec.minArgs) {
+      diagnostics.push({
+        line,
+        column,
+        severity: "warning",
+        message: `'${spec.name}()' requiere al menos ${spec.minArgs} argumento(s) en l\xEDnea ${line}. Ejemplo: ${spec.example}`,
+        rule: "audio-missing-args"
+      });
+    } else if (args.length > spec.maxArgs) {
+      diagnostics.push({
+        line,
+        column,
+        severity: "warning",
+        message: `'${spec.name}()' acepta m\xE1ximo ${spec.maxArgs} argumento(s) en l\xEDnea ${line} (recibidos ${args.length}).`,
+        rule: "audio-extra-args"
+      });
+    }
+    args.forEach((arg, idx) => {
+      const pSpec = spec.params[idx];
+      if (!pSpec) return;
+      if (pSpec.autoQuoteBareString && /^[A-Za-z_][A-Za-z0-9_#-]*$/.test(arg) && pSpec.allowedStrings && pSpec.allowedStrings.includes(arg.toLowerCase())) {
+        diagnostics.push({
+          line,
+          column,
+          severity: "warning",
+          message: `El par\xE1metro '${pSpec.name}' en '${spec.name}()' (l\xEDnea ${line}) debe ir entre comillas: "${arg.toLowerCase()}".`,
+          rule: "audio-unquoted-enum"
+        });
+      }
+      if (pSpec.type === "number" && /^[-+]?\d+(?:\.\d+)?$/.test(arg)) {
+        const val = Number(arg);
+        if (pSpec.min !== void 0 && val < pSpec.min || pSpec.max !== void 0 && val > pSpec.max) {
+          diagnostics.push({
+            line,
+            column,
+            severity: "warning",
+            message: `Par\xE1metro '${pSpec.name}'=${val} fuera de rango (${pSpec.min}..${pSpec.max}) en '${spec.name}()' (l\xEDnea ${line}); ser\xE1 acotado autom\xE1ticamente.`,
+            rule: "audio-param-range"
+          });
+        }
+      }
+    });
+  }
+  return diagnostics;
+}
+function repairDivAudioCalls(code) {
+  const calls = scanAudioPrecodeCalls(code);
+  if (calls.length === 0) return { code, repairs: [] };
+  let updated = code;
+  const repairs = [];
+  for (let idx = calls.length - 1; idx >= 0; idx--) {
+    const call = calls[idx];
+    if (call.isDeclaration) continue;
+    const { spec, args } = call;
+    let changed = false;
+    let cleanedArgs = args.filter((a) => a !== "");
+    if (cleanedArgs.length !== args.length) {
+      repairs.push(`Elimin\xE9 argumentos vac\xEDos/comas extra en '${spec.name}()' (l\xEDnea ${call.line}).`);
+      changed = true;
+    }
+    while (cleanedArgs.length < spec.minArgs) {
+      const pSpec = spec.params[cleanedArgs.length];
+      if (!pSpec) break;
+      const defLiteral = typeof pSpec.defaultValue === "string" ? JSON.stringify(pSpec.defaultValue) : String(pSpec.defaultValue);
+      cleanedArgs.push(defLiteral);
+      repairs.push(`Complet\xE9 par\xE1metro faltante '${pSpec.name}' en '${spec.name}()' (l\xEDnea ${call.line}).`);
+      changed = true;
+    }
+    if (cleanedArgs.length > spec.maxArgs) {
+      cleanedArgs = cleanedArgs.slice(0, spec.maxArgs);
+      repairs.push(`Ajust\xE9 el n\xFAmero de argumentos de '${spec.name}()' a m\xE1ximo ${spec.maxArgs} (l\xEDnea ${call.line}).`);
+      changed = true;
+    }
+    cleanedArgs = cleanedArgs.map((arg, i) => {
+      const pSpec = spec.params[i];
+      if (!pSpec) return arg;
+      if (pSpec.autoQuoteBareString && /^[A-Za-z_][A-Za-z0-9_#-]*$/.test(arg) && (pSpec.allowedStrings && pSpec.allowedStrings.includes(arg.toLowerCase()) || /^[A-G][#b]?\d$/i.test(arg))) {
+        changed = true;
+        repairs.push(`Cit\xE9 el par\xE1metro '${arg}' en '${spec.name}()' (l\xEDnea ${call.line}).`);
+        return JSON.stringify(/^[A-G][#b]?\d$/i.test(arg) ? arg.toUpperCase() : arg.toLowerCase());
+      }
+      if (pSpec.type === "number" && /^[-+]?\d+(?:\.\d+)?$/.test(arg)) {
+        const rawNum = Number(arg);
+        const clamped = clampNum(
+          rawNum,
+          pSpec.min ?? -Infinity,
+          pSpec.max ?? Infinity,
+          Number(pSpec.defaultValue) || 0
+        );
+        if (clamped !== rawNum) {
+          changed = true;
+          const formatted = Number.isInteger(pSpec.min ?? 0) && Number.isInteger(rawNum) ? String(Math.round(clamped)) : String(clamped);
+          repairs.push(
+            `Acot\xE9 '${pSpec.name}' de ${rawNum} a ${formatted} en '${spec.name}()' (l\xEDnea ${call.line}).`
+          );
+          return formatted;
+        }
+      }
+      return arg;
+    });
+    if (changed) {
+      const replacementArgs = cleanedArgs.join(", ");
+      updated = updated.slice(0, call.argsStartIndex) + replacementArgs + updated.slice(call.argsEndIndex);
+    }
+  }
+  return { code: updated, repairs };
+}
+
+// src/engine/divParser.ts
+var DIV_KEYWORDS = /* @__PURE__ */ new Set([
+  "PROGRAM",
+  "GLOBAL",
+  "LOCAL",
+  "PRIVATE",
+  "CONST",
+  "BEGIN",
+  "END",
+  "PROCESS",
+  "FUNCTION",
+  "FRAME",
+  "LOOP",
+  "WHILE",
+  "REPEAT",
+  "UNTIL",
+  "FOR",
+  "IF",
+  "ELSE",
+  "ELSIF",
+  "SWITCH",
+  "CASE",
+  "DEFAULT",
+  "BREAK",
+  "CONTINUE",
+  "RETURN",
+  "CLONE",
+  "FROM",
+  "TO",
+  "STEP",
+  "TYPE",
+  "STRUCT",
+  "ONEXIT",
+  "INT",
+  "BYTE",
+  "WORD",
+  "STRING",
+  "FLOAT",
+  "DOUBLE",
+  "CHAR",
+  // WXDIV 3.0 App & Multiplatform Declarations
+  "STORE",
+  "LAYOUT",
+  "FIELD",
+  "BUTTON",
+  "ON",
+  "NAVIGATE",
+  "BIND",
+  "COMPONENT",
+  "EVENT",
+  // WXDIV 3.0 Web & HTML5 Native Landing Page Declarations
+  "LANDING_PAGE",
+  "WEB_PAGE",
+  "PAGE",
+  "HERO",
+  "FEATURES",
+  "NAVBAR",
+  "FORM",
+  "INPUT",
+  "TEXTAREA",
+  "SELECT",
+  "CARD",
+  "FOOTER",
+  "SECTION",
+  "MODAL",
+  "ALERT",
+  "HEADER"
+]);
+var DIV_BUILTINS = /* @__PURE__ */ new Set([
+  // Web & HTML5 Native Primitives
+  "set_html5_mode",
+  "set_html_mode",
+  "m_html5",
+  "draw_html_form",
+  "draw_landing_page",
+  "set_title",
+  "web_page",
+  "web_navbar",
+  "web_hero",
+  "web_image",
+  "web_card",
+  "web_stat",
+  "web_feature",
+  "web_pricing",
+  "web_testimonial",
+  "web_faq",
+  "web_contact_form",
+  "web_cta_banner",
+  "web_footer",
+  "navbar",
+  "hero",
+  "add_feature",
+  "add_pricing",
+  "add_testimonial",
+  "add_faq",
+  "add_web_stat",
+  "cta_banner",
+  "add_form_input",
+  "add_form_textarea",
+  "add_form_select",
+  "add_form_checkbox",
+  "add_card",
+  "add_footer",
+  "show_toast",
+  "show_alert",
+  "navigate_html5",
+  "export_html5_page",
+  "html_toast",
+  "features",
+  "form",
+  "end_form",
+  "footer",
+  "card",
+  "html_render",
+  "html_form_submit",
+  "html_input_value",
+  // Graphics & Display
+  "set_mode",
+  "set_fps",
+  "screen_color",
+  "load_fpg",
+  "unload_fpg",
+  "load_map",
+  "unload_map",
+  "put_screen",
+  "put",
+  "fade_on",
+  "fade_off",
+  "clear_screen",
+  "start_scroll",
+  "stop_scroll",
+  "refresh_scroll",
+  "draw_image",
+  "draw_picturebox",
+  "load_pal",
+  "load_wld",
+  "save_wld",
+  "load_fmp",
+  "unload_wld",
+  "start_raycast",
+  "stop_raycast",
+  // Text
+  "write",
+  "write_int",
+  "write_string",
+  "delete_text",
+  "move_text",
+  "load_fnt",
+  "draw_text",
+  // Drawing primitives
+  "draw_box",
+  "draw_outline_box",
+  "draw_line",
+  "draw_circle",
+  "draw_fcircle",
+  // Math & Geometry
+  "get_dist",
+  "get_angle",
+  "advance",
+  "xadvance",
+  "near_angle",
+  "rand",
+  "abs",
+  "sqrt",
+  "cos",
+  "sin",
+  "fget_dist",
+  "fget_angle",
+  // Process Management & Signals
+  "collision",
+  "signal",
+  "let_me_alone",
+  "exists",
+  "exit",
+  "out_region",
+  // Sound
+  "sound",
+  "sound_play",
+  "stop_sound",
+  "sound_stop",
+  "change_sound",
+  "is_playing_sound",
+  "fade_sound",
+  "set_volume",
+  "set_sound_volume",
+  "set_music_volume",
+  "load_wav",
+  "unload_wav",
+  "load_snd",
+  "unload_snd",
+  "load_pcm",
+  "unload_pcm",
+  "load_song",
+  "unload_song",
+  "song",
+  "stop_song",
+  ...AUDIO_PRECODE_FUNCTION_NAMES,
+  // Palette & Color
+  "roll_palette",
+  "set_color",
+  "get_color",
+  "rgb",
+  "rgba",
+  // Inputs
+  "key",
+  // 3D Engine (Modo 7 y Modo 8 Hexen / GZDoom Hybrid & DIV2 Raycaster)
+  "load_pal",
+  "load_fmp",
+  "load_wld",
+  "save_wld",
+  "start_raycast",
+  "stop_raycast",
+  "start_mode7",
+  "stop_mode7",
+  "start_mode8",
+  "stop_mode8",
+  "draw_box",
+  "draw_outline_box",
+  "draw_text",
+  // Text & Display continued
+  "start_mode8_hybrid",
+  "start_mode8_doom2",
+  "m8_engine_mode",
+  "m8_set_doom_map",
+  "m8_set_doom_sector",
+  "m8_add_doom_line",
+  "m8_add_doom_staircase",
+  "m8_place_voxel",
+  "m8_workers",
+  "m8_set_weapon",
+  "m8_set_menu",
+  "m8_set_hud",
+  "m8_spawn_entity",
+  "m8_shoot",
+  "m8_toggle_automap",
+  "m8_open_doom_door",
+  "m8_activate_doom_lift",
+  "m8_teleport",
+  "m8_play_doom_sound",
+  "m8_mode",
+  "m8_set_height",
+  "m8_set_sector",
+  "m8_add_light",
+  "m8_add_model",
+  "m8_add_voxel",
+  "m8_set_fluid",
+  "m8_raytracing",
+  "load_md2",
+  "load_md3",
+  "open_mode8_door",
+  "close_mode8_door",
+  "toggle_mode8_door",
+  "interact_mode8",
+  // WXDIV 3.0 App UI Primitives
+  "draw_button",
+  "draw_input",
+  "draw_select",
+  "draw_table",
+  "draw_modal",
+  "draw_tabs",
+  "draw_checkbox",
+  "set_ui_theme",
+  // WXDIV 3.0 Layout System
+  "layout_begin",
+  "layout_next",
+  "layout_end",
+  // WXDIV 3.0 State, Router & Data Persistence
+  "store_create",
+  "store_get",
+  "store_set",
+  "store_watch",
+  "on_data_change",
+  "onDataChange",
+  "save_json",
+  "load_json",
+  "load_sqlite",
+  "sqlite_query",
+  "sqlite_create_table",
+  "fetch_api",
+  "http_get",
+  "http_post",
+  "navigate",
+  "on_route_change",
+  "on_click",
+  "on_submit",
+  "auth_login",
+  "auth_logout",
+  "auth_is_logged",
+  // Google AdMob Mobile & Reward Functions
+  "admob_init",
+  "admob_show_banner",
+  "admob_hide_banner",
+  "admob_show_interstitial",
+  "admob_show_rewarded",
+  "admob_grant_reward"
+]);
+function tokenizeDiv(code) {
+  const tokens = [];
+  let line = 1;
+  let col = 1;
+  let i = 0;
+  while (i < code.length) {
+    const char = code[i];
+    if (char === "\n") {
+      line++;
+      col = 1;
+      i++;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      col++;
+      i++;
+      continue;
+    }
+    if (char === "/" && code[i + 1] === "/") {
+      const startCol = col;
+      let val = "";
+      while (i < code.length && code[i] !== "\n") {
+        val += code[i];
+        i++;
+        col++;
+      }
+      tokens.push({ type: "COMMENT" /* COMMENT */, value: val, line, column: startCol });
+      continue;
+    }
+    if (char === "/" && code[i + 1] === "*") {
+      const startCol = col;
+      const startLine = line;
+      let val = "/*";
+      i += 2;
+      col += 2;
+      while (i < code.length && !(code[i] === "*" && code[i + 1] === "/")) {
+        if (code[i] === "\n") {
+          line++;
+          col = 1;
+        } else {
+          col++;
+        }
+        val += code[i];
+        i++;
+      }
+      if (i < code.length) {
+        val += "*/";
+        i += 2;
+        col += 2;
+      }
+      tokens.push({ type: "COMMENT" /* COMMENT */, value: val, line: startLine, column: startCol });
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      const quote = char;
+      const startCol = col;
+      const startLine = line;
+      let val = "";
+      i++;
+      col++;
+      while (i < code.length && code[i] !== quote && code[i] !== "\n") {
+        if (code[i] === "\\" && i + 1 < code.length) {
+          val += code[i] + code[i + 1];
+          i += 2;
+          col += 2;
+          continue;
+        }
+        val += code[i];
+        i++;
+        col++;
+      }
+      let closed = false;
+      if (i < code.length && code[i] === quote) {
+        closed = true;
+        i++;
+        col++;
+      }
+      tokens.push({
+        type: "STRING" /* STRING */,
+        value: val,
+        line: startLine,
+        column: startCol,
+        unclosed: !closed,
+        quoteChar: quote
+      });
+      continue;
+    }
+    if (/[0-9]/.test(char)) {
+      const startCol = col;
+      let val = "";
+      while (i < code.length && /[0-9.]/.test(code[i])) {
+        val += code[i];
+        i++;
+        col++;
+      }
+      tokens.push({ type: "NUMBER" /* NUMBER */, value: val, line, column: startCol });
+      continue;
+    }
+    if (/[a-zA-Z_]/.test(char)) {
+      const startCol = col;
+      let val = "";
+      while (i < code.length && /[a-zA-Z0-9_]/.test(code[i])) {
+        val += code[i];
+        i++;
+        col++;
+      }
+      const upper = val.toUpperCase();
+      if (DIV_KEYWORDS.has(upper)) {
+        tokens.push({ type: "KEYWORD" /* KEYWORD */, value: val, line, column: startCol });
+      } else {
+        tokens.push({ type: "IDENTIFIER" /* IDENTIFIER */, value: val, line, column: startCol });
+      }
+      continue;
+    }
+    const twoChar = code.slice(i, i + 2);
+    if (["==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "++", "--", "&&", "||"].includes(twoChar)) {
+      tokens.push({ type: "OPERATOR" /* OPERATOR */, value: twoChar, line, column: col });
+      i += 2;
+      col += 2;
+      continue;
+    }
+    if (["+", "-", "*", "/", "%", "=", "<", ">", "!", "&", "|", "^"].includes(char)) {
+      tokens.push({ type: "OPERATOR" /* OPERATOR */, value: char, line, column: col });
+      i++;
+      col++;
+      continue;
+    }
+    if ([";", ",", "(", ")", "[", "]", "{", "}", ":", "."].includes(char)) {
+      tokens.push({ type: "PUNCTUATION" /* PUNCTUATION */, value: char, line, column: col });
+      i++;
+      col++;
+      continue;
+    }
+    tokens.push({ type: "UNKNOWN" /* UNKNOWN */, value: char, line, column: col });
+    i++;
+    col++;
+  }
+  return tokens;
+}
+function validateDivSyntax(code) {
+  const diagnostics = [];
+  const lines = code.split("\n");
+  if (!code.trim()) {
+    return diagnostics;
+  }
+  const upperCode = code.toUpperCase();
+  if (!upperCode.includes("PROGRAM")) {
+    diagnostics.push({
+      line: 1,
+      column: 1,
+      severity: "warning",
+      message: "Se recomienda declarar 'PROGRAM nombre_juego;' al inicio del archivo.",
+      rule: "header-missing"
+    });
+  }
+  const tokens = tokenizeDiv(code);
+  for (const t of tokens) {
+    if (t.type === "STRING" /* STRING */ && t.unclosed) {
+      diagnostics.push({
+        line: t.line,
+        column: t.column,
+        severity: "error",
+        message: `Cadena de texto sin cerrar iniciada con ${t.quoteChar || '"'} en la l\xEDnea ${t.line}.`,
+        rule: "unclosed-string"
+      });
+    }
+  }
+  let parenDepth = 0;
+  const openParenStack = [];
+  const blockStack = [];
+  let inProcessOrFunction = false;
+  let inDeclarationSection = false;
+  for (let idx = 0; idx < tokens.length; idx++) {
+    const t = tokens[idx];
+    if (t.type === "PUNCTUATION" /* PUNCTUATION */) {
+      if (t.value === "(") {
+        parenDepth++;
+        openParenStack.push({ line: t.line, column: t.column });
+      } else if (t.value === ")") {
+        if (parenDepth > 0) {
+          parenDepth--;
+          openParenStack.pop();
+        } else {
+          diagnostics.push({
+            line: t.line,
+            column: t.column,
+            severity: "error",
+            message: `Par\xE9ntesis de cierre ')' inesperado sin apertura previa en l\xEDnea ${t.line}.`,
+            rule: "unmatched-paren"
+          });
+        }
+      }
+    }
+    if (t.type === "KEYWORD" /* KEYWORD */) {
+      const up = t.value.toUpperCase();
+      if (up === "PROCESS" || up === "FUNCTION") {
+        inProcessOrFunction = true;
+        inDeclarationSection = false;
+      } else if (up === "GLOBAL" || up === "LOCAL" || up === "PRIVATE" || up === "CONST") {
+        inDeclarationSection = true;
+      } else if (up === "BEGIN") {
+        inDeclarationSection = false;
+      }
+      const isAssignmentOrVar = () => {
+        if (inDeclarationSection) return true;
+        for (let j = idx + 1; j < tokens.length; j++) {
+          if (tokens[j].type === "COMMENT" /* COMMENT */) continue;
+          const nextV = tokens[j].value;
+          if (["=", "+=", "-=", "*=", "/=", "++", "--", ".", ")", ",", ";", "==", "!=", "<", ">", ":"].includes(nextV)) {
+            return true;
+          }
+          break;
+        }
+        return false;
+      };
+      const isControlBlockWithEnd = () => {
+        let pDepth = 0;
+        let bodyStart = -1;
+        for (let j = idx + 1; j < tokens.length; j++) {
+          if (tokens[j].value === "(") pDepth++;
+          else if (tokens[j].value === ")") {
+            pDepth--;
+            if (pDepth === 0) {
+              bodyStart = j + 1;
+              break;
+            }
+          }
+        }
+        if (bodyStart === -1) return false;
+        let nextNonComm = null;
+        for (let j = bodyStart; j < tokens.length; j++) {
+          if (tokens[j].type !== "COMMENT" /* COMMENT */) {
+            nextNonComm = tokens[j];
+            break;
+          }
+        }
+        if (nextNonComm && nextNonComm.type === "KEYWORD" /* KEYWORD */ && nextNonComm.value.toUpperCase() === "BEGIN") {
+          return false;
+        }
+        const currentScopeOpeners = blockStack.filter(
+          (b) => ["BEGIN", "LOOP", "SWITCH", "STRUCT", "ONEXIT"].includes(b.keyword)
+        ).length;
+        let futureExplicit = 0;
+        let endCount = 0;
+        for (let j = bodyStart; j < tokens.length; j++) {
+          const tj = tokens[j];
+          if (tj.type === "KEYWORD" /* KEYWORD */) {
+            const upj = tj.value.toUpperCase();
+            if (upj === "PROCESS" || upj === "FUNCTION" || upj === "PROGRAM") break;
+            if (["BEGIN", "LOOP", "SWITCH", "STRUCT", "ONEXIT"].includes(upj)) {
+              futureExplicit++;
+            } else if (upj === "END") {
+              endCount++;
+            }
+          }
+        }
+        return endCount > currentScopeOpeners + futureExplicit;
+      };
+      if (["BEGIN", "LOOP", "SWITCH", "STRUCT", "ONEXIT"].includes(up)) {
+        blockStack.push({ keyword: up, line: t.line, column: t.column });
+      } else if (["LANDING_PAGE", "WEB_PAGE"].includes(up)) {
+        let nextNonComm = null;
+        for (let j = idx + 1; j < tokens.length; j++) {
+          if (tokens[j].type !== "COMMENT" /* COMMENT */ && tokens[j].type !== "WHITESPACE" /* WHITESPACE */) {
+            nextNonComm = tokens[j];
+            break;
+          }
+        }
+        if (!nextNonComm || nextNonComm.value !== "(") {
+          blockStack.push({ keyword: up, line: t.line, column: t.column });
+        }
+      } else if (["PAGE", "FORM", "SECTION", "LAYOUT", "STORE"].includes(up)) {
+        if (!isAssignmentOrVar()) {
+          blockStack.push({ keyword: up, line: t.line, column: t.column });
+        }
+      } else if (["IF", "WHILE", "FOR"].includes(up)) {
+        if (isControlBlockWithEnd()) {
+          blockStack.push({ keyword: up, line: t.line, column: t.column });
+        }
+      } else if (up === "REPEAT") {
+        blockStack.push({ keyword: "REPEAT", line: t.line, column: t.column });
+      } else if (up === "CASE" || up === "DEFAULT") {
+        const top = blockStack[blockStack.length - 1];
+        if (top && (top.keyword === "CASE" || top.keyword === "DEFAULT")) {
+          blockStack.pop();
+        }
+        const hasSwitch = blockStack.some((b) => b.keyword === "SWITCH");
+        if (hasSwitch) {
+          blockStack.push({ keyword: up, line: t.line, column: t.column });
+        }
+      } else if (up === "END") {
+        if (blockStack.length === 0) {
+          if (inProcessOrFunction || inDeclarationSection) {
+            inProcessOrFunction = false;
+            inDeclarationSection = false;
+          } else {
+            diagnostics.push({
+              line: t.line,
+              column: t.column,
+              severity: "error",
+              message: `'END' inesperado en la l\xEDnea ${t.line}: la secci\xF3n 'GLOBAL' o 'PRIVATE' no requiere 'END' adicional y no hay bloque abierto para cerrar.`,
+              rule: "extra-end"
+            });
+          }
+        } else {
+          const top = blockStack[blockStack.length - 1];
+          if (top.keyword === "REPEAT") {
+            diagnostics.push({
+              line: t.line,
+              column: t.column,
+              severity: "error",
+              message: `Se esperaba 'UNTIL' para cerrar el bloque 'REPEAT' de la l\xEDnea ${top.line}, no 'END'.`,
+              rule: "repeat-needs-until"
+            });
+            blockStack.pop();
+          } else {
+            blockStack.pop();
+            if (top.keyword === "BEGIN" && blockStack.length === 0) {
+              inProcessOrFunction = false;
+              inDeclarationSection = false;
+            }
+            if ((top.keyword === "CASE" || top.keyword === "DEFAULT") && blockStack.length > 0) {
+              const parent = blockStack[blockStack.length - 1];
+              if (parent.keyword === "SWITCH") {
+                let nextNonWs = null;
+                for (let n = idx + 1; n < tokens.length; n++) {
+                  if (tokens[n].type !== "COMMENT" /* COMMENT */ && tokens[n].type !== "WHITESPACE" /* WHITESPACE */) {
+                    nextNonWs = tokens[n];
+                    break;
+                  }
+                }
+                const nextVal = nextNonWs ? nextNonWs.value.toUpperCase() : "";
+                if (nextVal !== "CASE" && nextVal !== "DEFAULT" && nextVal !== "END") {
+                  blockStack.pop();
+                }
+              }
+            }
+          }
+        }
+      } else if (up === "UNTIL") {
+        let repeatIdx = -1;
+        for (let s = blockStack.length - 1; s >= 0; s--) {
+          if (blockStack[s].keyword === "REPEAT") {
+            repeatIdx = s;
+            break;
+          }
+        }
+        if (repeatIdx === -1) {
+          diagnostics.push({
+            line: t.line,
+            column: t.column,
+            severity: "error",
+            message: `'UNTIL' inesperado en la l\xEDnea ${t.line}: no hay bloque 'REPEAT' correspondiente.`,
+            rule: "unmatched-until"
+          });
+        } else {
+          blockStack.splice(repeatIdx, 1);
+        }
+      }
+      if (up === "FRAME") {
+        const next = tokens[idx + 1];
+        if (!next || next.value !== ";" && next.value !== "(") {
+          diagnostics.push({
+            line: t.line,
+            column: t.column,
+            severity: "error",
+            message: `La instrucci\xF3n 'FRAME' en la l\xEDnea ${t.line} debe terminar con punto y coma ';' o '(porcentaje);'.`,
+            rule: "frame-semicolon"
+          });
+        }
+      }
+      if (up === "PROCESS") {
+        const procNameToken = tokens[idx + 1];
+        if (!procNameToken || procNameToken.type !== "IDENTIFIER" /* IDENTIFIER */) {
+          diagnostics.push({
+            line: t.line,
+            column: t.column,
+            severity: "error",
+            message: `Se esperaba el nombre del proceso tras la palabra clave 'PROCESS' en la l\xEDnea ${t.line}.`,
+            rule: "process-name"
+          });
+        }
+      }
+    }
+  }
+  for (const unclosedParen of openParenStack) {
+    diagnostics.push({
+      line: unclosedParen.line,
+      column: unclosedParen.column,
+      severity: "error",
+      message: `Par\xE9ntesis '(' sin cerrar iniciado en la l\xEDnea ${unclosedParen.line}.`,
+      rule: "unclosed-paren"
+    });
+  }
+  const realUnclosed = blockStack.filter(
+    (b) => b.keyword !== "CASE" && b.keyword !== "DEFAULT"
+  );
+  for (const unclosed of realUnclosed) {
+    diagnostics.push({
+      line: unclosed.line,
+      column: unclosed.column,
+      severity: "error",
+      message: `Bloque '${unclosed.keyword}' iniciado en la l\xEDnea ${unclosed.line} no ha sido cerrado con '${unclosed.keyword === "REPEAT" ? "UNTIL" : "END"}'.`,
+      rule: "unclosed-block"
+    });
+  }
+  const audioDiagnostics = validateDivAudioCalls(code);
+  if (audioDiagnostics.length > 0) {
+    diagnostics.push(...audioDiagnostics);
+  }
+  diagnostics.sort((a, b) => a.line - b.line || a.column - b.column);
+  return diagnostics;
+}
+
+// src/engine/syntaxValidator.ts
+var DIV_LINTER_PRESETS = {
+  estandar: {
+    enabled: true,
+    preset: "estandar",
+    debounceMs: 320,
+    rules: {
+      checkHeaderProgram: true,
+      checkTyping: true,
+      checkBuiltinsArgs: true,
+      checkProcessClosure: true,
+      checkLoopFrame: true,
+      checkDuplicateDeclarations: true,
+      checkAudioPrecodes: true,
+      checkStyleWarnings: false
+    }
+  },
+  estricto: {
+    enabled: true,
+    preset: "estricto",
+    debounceMs: 240,
+    rules: {
+      checkHeaderProgram: true,
+      checkTyping: true,
+      checkBuiltinsArgs: true,
+      checkProcessClosure: true,
+      checkLoopFrame: true,
+      checkDuplicateDeclarations: true,
+      checkAudioPrecodes: true,
+      checkStyleWarnings: true
+    }
+  },
+  relajado: {
+    enabled: true,
+    preset: "relajado",
+    debounceMs: 500,
+    rules: {
+      checkHeaderProgram: false,
+      checkTyping: true,
+      checkBuiltinsArgs: false,
+      checkProcessClosure: true,
+      checkLoopFrame: true,
+      checkDuplicateDeclarations: false,
+      checkAudioPrecodes: true,
+      checkStyleWarnings: false
+    }
+  }
+};
+var DEFAULT_DIV_LINTER_CONFIG = {
+  ...DIV_LINTER_PRESETS.estandar,
+  rules: { ...DIV_LINTER_PRESETS.estandar.rules }
+};
+function createDivLinterConfig(overrides) {
+  const basePreset = overrides?.preset ?? "estandar";
+  const presetConfig = DIV_LINTER_PRESETS[basePreset] ?? DEFAULT_DIV_LINTER_CONFIG;
+  return {
+    enabled: overrides?.enabled ?? presetConfig.enabled,
+    preset: basePreset,
+    debounceMs: typeof overrides?.debounceMs === "number" && Number.isFinite(overrides.debounceMs) ? Math.max(80, Math.min(2e3, Math.round(overrides.debounceMs))) : presetConfig.debounceMs,
+    rules: {
+      ...presetConfig.rules,
+      ...overrides?.rules || {}
+    }
+  };
+}
+var NUMERIC_TYPE_KEYWORDS = /* @__PURE__ */ new Set(["INT", "BYTE", "WORD", "FLOAT", "DOUBLE"]);
+var STRING_TYPE_KEYWORDS = /* @__PURE__ */ new Set(["STRING", "CHAR"]);
+var NUMERIC_BUILTIN_VARS = /* @__PURE__ */ new Set([
+  "x",
+  "y",
+  "z",
+  "graph",
+  "file",
+  "flags",
+  "size",
+  "angle",
+  "alpha",
+  "priority",
+  "region",
+  "resolution",
+  "ctype",
+  "cnumber",
+  "fps",
+  "father",
+  "son",
+  "bigbro",
+  "smallbro"
+]);
+var TYPING_RULES = /* @__PURE__ */ new Set([
+  "type-mismatch",
+  "builtin-type-mismatch",
+  "builtin-arg-type",
+  "incomplete-declaration",
+  "duplicate-declaration"
+]);
+var CLOSURE_RULES = /* @__PURE__ */ new Set([
+  "extra-end",
+  "repeat-needs-until",
+  "unmatched-until",
+  "unclosed-block",
+  "process-missing-begin",
+  "unclosed-process",
+  "declaration-with-end",
+  "loop-without-frame",
+  "c-style-braces",
+  "unclosed-paren",
+  "unmatched-paren"
+]);
+function isStatementBoundaryToken(tok) {
+  if (!tok) return true;
+  if (tok.type === "PUNCTUATION" /* PUNCTUATION */ && (tok.value === ";" || tok.value === ":" || tok.value === "}")) {
+    return true;
+  }
+  if (tok.type === "KEYWORD" /* KEYWORD */) {
+    const up = tok.value.toUpperCase();
+    return [
+      "GLOBAL",
+      "LOCAL",
+      "PRIVATE",
+      "CONST",
+      "BEGIN",
+      "LOOP",
+      "REPEAT",
+      "ELSE",
+      "END",
+      "ONEXIT"
+    ].includes(up);
+  }
+  return false;
+}
+function isSimpleLiteralEnd(tok) {
+  if (!tok) return true;
+  if (tok.type === "PUNCTUATION" /* PUNCTUATION */ && [";", ",", ")", "]"].includes(tok.value)) {
+    return true;
+  }
+  if (tok.type === "KEYWORD" /* KEYWORD */) {
+    return ["END", "ELSE", "ELSIF", "UNTIL", "FRAME", "PROCESS", "FUNCTION", "BEGIN"].includes(
+      tok.value.toUpperCase()
+    );
+  }
+  return false;
+}
+function isControlBlockWithEndInStream(tokens, idx, activeScopeDepth) {
+  let pDepth = 0;
+  let bodyStart = -1;
+  for (let j = idx + 1; j < tokens.length; j++) {
+    if (tokens[j].value === "(") pDepth++;
+    else if (tokens[j].value === ")") {
+      pDepth--;
+      if (pDepth === 0) {
+        bodyStart = j + 1;
+        break;
+      }
+    }
+  }
+  if (bodyStart === -1) return false;
+  const nextTok = tokens[bodyStart];
+  if (nextTok && nextTok.type === "KEYWORD" /* KEYWORD */ && nextTok.value.toUpperCase() === "BEGIN") {
+    return false;
+  }
+  let futureExplicit = 0;
+  let endCount = 0;
+  for (let j = bodyStart; j < tokens.length; j++) {
+    const tj = tokens[j];
+    if (tj.type === "KEYWORD" /* KEYWORD */) {
+      const upj = tj.value.toUpperCase();
+      if (upj === "PROCESS" || upj === "FUNCTION" || upj === "PROGRAM") break;
+      if (["BEGIN", "LOOP", "SWITCH", "STRUCT", "ONEXIT"].includes(upj)) {
+        futureExplicit++;
+      } else if (upj === "END") {
+        endCount++;
+      }
+    }
+  }
+  return endCount > activeScopeDepth + futureExplicit;
+}
+function splitTopLevelArgs2(tokens, openParenIdx) {
+  const args = [];
+  let current = [];
+  let pDepth = 0;
+  for (let i = openParenIdx; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.value === "(") {
+      pDepth++;
+      if (pDepth === 1) continue;
+    } else if (t.value === ")") {
+      pDepth--;
+      if (pDepth === 0) {
+        if (current.length > 0) args.push(current);
+        break;
+      }
+    } else if (t.value === "," && pDepth === 1) {
+      args.push(current);
+      current = [];
+      continue;
+    }
+    if (pDepth >= 1) {
+      current.push(t);
+    }
+  }
+  return args;
+}
+function lintDivSyntax(code, configOverride) {
+  const config = createDivLinterConfig(configOverride);
+  const src = (code || "").replace(/\r\n/g, "\n");
+  if (!config.enabled || !src.trim()) {
+    return {
+      config,
+      diagnostics: [],
+      errorCount: 0,
+      warningCount: 0,
+      infoCount: 0,
+      typingIssuesCount: 0,
+      closureIssuesCount: 0,
+      processesAnalyzed: [],
+      typedVariables: [],
+      score: 100,
+      isValid: true
+    };
+  }
+  const allTokens = tokenizeDiv(src).filter(
+    (t) => t.type !== "COMMENT" /* COMMENT */ && t.type !== "WHITESPACE" /* WHITESPACE */
+  );
+  const baseDiagnostics = validateDivSyntax(src).filter((d) => {
+    const rule = d.rule || "";
+    if (rule === "header-missing" && !config.rules.checkHeaderProgram) return false;
+    if (rule.startsWith("audio-") && !config.rules.checkAudioPrecodes) return false;
+    if (!config.rules.checkProcessClosure && [
+      "extra-end",
+      "repeat-needs-until",
+      "unmatched-until",
+      "unclosed-block",
+      "unclosed-paren",
+      "unmatched-paren"
+    ].includes(rule)) {
+      return false;
+    }
+    return true;
+  });
+  const extraDiagnostics = [];
+  const typedVariables = [];
+  const globalVarTypes = /* @__PURE__ */ new Map();
+  const scopeVarTypes = /* @__PURE__ */ new Map();
+  const scopeDeclaredLines = /* @__PURE__ */ new Map();
+  const processesAnalyzed = [];
+  let currentScope = "GLOBAL";
+  let inDeclarationSection = null;
+  let inStructDepth = 0;
+  let blockStack = [];
+  let activeProcess = null;
+  const getScopeMap = (scope) => {
+    let m = scopeVarTypes.get(scope);
+    if (!m) {
+      m = /* @__PURE__ */ new Map();
+      scopeVarTypes.set(scope, m);
+    }
+    return m;
+  };
+  const getDeclLinesMap = (scope) => {
+    let m = scopeDeclaredLines.get(scope);
+    if (!m) {
+      m = /* @__PURE__ */ new Map();
+      scopeDeclaredLines.set(scope, m);
+    }
+    return m;
+  };
+  const resolveVarType = (name) => {
+    const lower = name.toLowerCase();
+    const localMap = scopeVarTypes.get(currentScope);
+    if (localMap?.has(lower)) return localMap.get(lower);
+    if (globalVarTypes.has(lower)) return globalVarTypes.get(lower);
+    if (NUMERIC_BUILTIN_VARS.has(lower)) return "number";
+    return null;
+  };
+  const closeActiveProcessIfAtTop = (nextProcessLine) => {
+    if (!activeProcess) return;
+    if (!activeProcess.closed) {
+      const openLoop = blockStack.filter((b) => b.keyword === "LOOP");
+      if (config.rules.checkLoopFrame) {
+        for (const lp of openLoop) {
+          if (!lp.hasFrame) {
+            extraDiagnostics.push({
+              line: lp.line,
+              column: lp.column,
+              severity: config.preset === "estricto" ? "error" : "warning",
+              message: `El bucle 'LOOP' de la l\xEDnea ${lp.line} en '${activeProcess.name}' no contiene 'FRAME;' (podr\xEDa congelar el juego).`,
+              rule: "loop-without-frame"
+            });
+          }
+        }
+      }
+      if (config.rules.checkProcessClosure) {
+        if (activeProcess.beginLine === null) {
+          extraDiagnostics.push({
+            line: activeProcess.line,
+            column: activeProcess.column,
+            severity: "error",
+            message: `El proceso '${activeProcess.name}' (l\xEDnea ${activeProcess.line}) no tiene bloque 'BEGIN ... END'.`,
+            rule: "process-missing-begin"
+          });
+        } else {
+          const contextSuffix = nextProcessLine ? ` antes de declarar el siguiente proceso en la l\xEDnea ${nextProcessLine}` : " al final del archivo";
+          extraDiagnostics.push({
+            line: activeProcess.line,
+            column: activeProcess.column,
+            severity: "error",
+            message: `Proceso '${activeProcess.name}' (l\xEDnea ${activeProcess.line}) mal cerrado${contextSuffix}: falta cerrar ${Math.max(1, blockStack.length)} bloque(s) con 'END'.`,
+            rule: "unclosed-process"
+          });
+        }
+      }
+      processesAnalyzed.push({
+        name: activeProcess.name,
+        line: activeProcess.line,
+        beginLine: activeProcess.beginLine,
+        endLine: null,
+        properlyClosed: false,
+        unclosedDepth: activeProcess.beginLine === null ? 1 : Math.max(1, blockStack.length)
+      });
+    }
+    activeProcess = null;
+    blockStack = [];
+  };
+  for (let i = 0; i < allTokens.length; i++) {
+    const tok = allTokens[i];
+    if (config.rules.checkProcessClosure && tok.type === "PUNCTUATION" /* PUNCTUATION */ && (tok.value === "{" || tok.value === "}")) {
+      extraDiagnostics.push({
+        line: tok.line,
+        column: tok.column,
+        severity: "error",
+        message: `Llave '${tok.value}' no v\xE1lida en DIV Games Studio (l\xEDnea ${tok.line}): usa 'BEGIN ... END' en lugar de '{ ... }'.`,
+        rule: "c-style-braces"
+      });
+    }
+    if (tok.type === "KEYWORD" /* KEYWORD */) {
+      const up = tok.value.toUpperCase();
+      if (up === "STRUCT") {
+        inStructDepth++;
+        blockStack.push({ keyword: "STRUCT", line: tok.line, column: tok.column });
+        continue;
+      }
+      if (up === "GLOBAL" || up === "CONST") {
+        inDeclarationSection = up;
+        currentScope = "GLOBAL";
+        continue;
+      }
+      if (up === "LOCAL" || up === "PRIVATE") {
+        inDeclarationSection = up;
+        continue;
+      }
+      if (up === "PROCESS" || up === "FUNCTION") {
+        closeActiveProcessIfAtTop(tok.line);
+        const nameTok = allTokens[i + 1];
+        const procName = nameTok && nameTok.type === "IDENTIFIER" /* IDENTIFIER */ ? nameTok.value : "(sin_nombre)";
+        currentScope = `PROC:${procName}:${tok.line}`;
+        inDeclarationSection = null;
+        activeProcess = {
+          name: procName,
+          line: tok.line,
+          column: tok.column,
+          beginLine: null,
+          endLine: null,
+          closed: false
+        };
+        let k = i + 2;
+        if (allTokens[k]?.value === "(") {
+          k++;
+          while (k < allTokens.length && allTokens[k].value !== ")") {
+            const pt = allTokens[k];
+            if (pt.type === "KEYWORD" /* KEYWORD */) {
+              const ptUp = pt.value.toUpperCase();
+              const nextPt = allTokens[k + 1];
+              if ((NUMERIC_TYPE_KEYWORDS.has(ptUp) || STRING_TYPE_KEYWORDS.has(ptUp)) && nextPt?.type === "IDENTIFIER" /* IDENTIFIER */) {
+                const kind = NUMERIC_TYPE_KEYWORDS.has(ptUp) ? "number" : "string";
+                getScopeMap(currentScope).set(nextPt.value.toLowerCase(), kind);
+                typedVariables.push({
+                  name: nextPt.value,
+                  declaredType: kind,
+                  rawTypeKeyword: pt.value,
+                  scope: currentScope,
+                  line: nextPt.line
+                });
+                k += 2;
+                continue;
+              }
+            }
+            k++;
+          }
+        }
+        continue;
+      }
+      if (up === "BEGIN") {
+        inDeclarationSection = null;
+        if (activeProcess && activeProcess.beginLine === null) {
+          activeProcess.beginLine = tok.line;
+        }
+        blockStack.push({ keyword: "BEGIN", line: tok.line, column: tok.column });
+        continue;
+      }
+      if (up === "LOOP") {
+        blockStack.push({ keyword: "LOOP", line: tok.line, column: tok.column, hasFrame: false });
+        continue;
+      }
+      if (up === "FRAME") {
+        for (let s = blockStack.length - 1; s >= 0; s--) {
+          if (blockStack[s].keyword === "LOOP") {
+            blockStack[s].hasFrame = true;
+            break;
+          }
+        }
+        continue;
+      }
+      if (up === "SWITCH" || up === "ONEXIT") {
+        blockStack.push({ keyword: up, line: tok.line, column: tok.column });
+        continue;
+      }
+      if (up === "REPEAT") {
+        blockStack.push({ keyword: "REPEAT", line: tok.line, column: tok.column });
+        continue;
+      }
+      if (up === "UNTIL") {
+        for (let s = blockStack.length - 1; s >= 0; s--) {
+          if (blockStack[s].keyword === "REPEAT") {
+            blockStack.splice(s, 1);
+            break;
+          }
+        }
+        continue;
+      }
+      if (up === "IF" || up === "WHILE" || up === "FOR") {
+        const activeDepth = blockStack.filter(
+          (b) => ["BEGIN", "LOOP", "SWITCH", "STRUCT", "ONEXIT"].includes(b.keyword)
+        ).length;
+        if (isControlBlockWithEndInStream(allTokens, i, activeDepth)) {
+          blockStack.push({ keyword: up, line: tok.line, column: tok.column });
+        }
+        continue;
+      }
+      if (up === "END") {
+        if (inDeclarationSection && blockStack.length === 0) {
+          if (config.rules.checkProcessClosure) {
+            extraDiagnostics.push({
+              line: tok.line,
+              column: tok.column,
+              severity: "error",
+              message: `La secci\xF3n '${inDeclarationSection}' no debe cerrarse con 'END' en DIV Games Studio (l\xEDnea ${tok.line}).`,
+              rule: "declaration-with-end"
+            });
+          }
+          inDeclarationSection = null;
+          continue;
+        }
+        const popped = blockStack.pop();
+        if (popped?.keyword === "STRUCT") {
+          inStructDepth = Math.max(0, inStructDepth - 1);
+        }
+        if (popped?.keyword === "LOOP" && config.rules.checkLoopFrame && !popped.hasFrame) {
+          extraDiagnostics.push({
+            line: popped.line,
+            column: popped.column,
+            severity: config.preset === "estricto" ? "error" : "warning",
+            message: `Bucle 'LOOP' (l\xEDnea ${popped.line}) sin 'FRAME;': el juego podr\xEDa congelarse al ejecutarlo.`,
+            rule: "loop-without-frame"
+          });
+        }
+        if (activeProcess && !activeProcess.closed && popped?.keyword === "BEGIN" && blockStack.length === 0) {
+          activeProcess.closed = true;
+          activeProcess.endLine = tok.line;
+          processesAnalyzed.push({
+            name: activeProcess.name,
+            line: activeProcess.line,
+            beginLine: activeProcess.beginLine,
+            endLine: tok.line,
+            properlyClosed: true,
+            unclosedDepth: 0
+          });
+        }
+        continue;
+      }
+      if (NUMERIC_TYPE_KEYWORDS.has(up) || STRING_TYPE_KEYWORDS.has(up)) {
+        const declaredKind = NUMERIC_TYPE_KEYWORDS.has(up) ? "number" : "string";
+        const nextTok = allTokens[i + 1];
+        if (config.rules.checkTyping && (!nextTok || nextTok.type === "PUNCTUATION" /* PUNCTUATION */ || nextTok.type === "OPERATOR" /* OPERATOR */)) {
+          extraDiagnostics.push({
+            line: tok.line,
+            column: tok.column,
+            severity: "error",
+            message: `Declaraci\xF3n de tipo '${tok.value}' incompleta en la l\xEDnea ${tok.line}: falta el nombre de la variable.`,
+            rule: "incomplete-declaration"
+          });
+          continue;
+        }
+        let scan = i + 1;
+        while (scan < allTokens.length) {
+          const idTok = allTokens[scan];
+          if (!idTok || idTok.type !== "IDENTIFIER" /* IDENTIFIER */) break;
+          const varLower = idTok.value.toLowerCase();
+          if (inStructDepth === 0) {
+            const targetMap = currentScope === "GLOBAL" ? globalVarTypes : getScopeMap(currentScope);
+            const declMap = getDeclLinesMap(currentScope);
+            if (config.rules.checkDuplicateDeclarations && declMap.has(varLower)) {
+              const firstLine = declMap.get(varLower);
+              extraDiagnostics.push({
+                line: idTok.line,
+                column: idTok.column,
+                severity: config.preset === "estricto" ? "error" : "warning",
+                message: `Variable '${idTok.value}' ya declarada previamente en la l\xEDnea ${firstLine} dentro de ${currentScope === "GLOBAL" ? "GLOBAL" : "este proceso"}.`,
+                rule: "duplicate-declaration"
+              });
+            } else {
+              declMap.set(varLower, idTok.line);
+            }
+            targetMap.set(varLower, declaredKind);
+            typedVariables.push({
+              name: idTok.value,
+              declaredType: declaredKind,
+              rawTypeKeyword: tok.value,
+              scope: currentScope,
+              line: idTok.line
+            });
+          }
+          scan++;
+          if (allTokens[scan]?.value === "[") {
+            while (scan < allTokens.length && allTokens[scan].value !== "]" && allTokens[scan].value !== ";") {
+              scan++;
+            }
+            if (allTokens[scan]?.value === "]") scan++;
+          }
+          if (allTokens[scan]?.value === "=") {
+            const rhsFirst = allTokens[scan + 1];
+            const rhsSecond = allTokens[scan + 2];
+            if (config.rules.checkTyping && rhsFirst) {
+              if (declaredKind === "number" && rhsFirst.type === "STRING" /* STRING */) {
+                extraDiagnostics.push({
+                  line: rhsFirst.line,
+                  column: rhsFirst.column,
+                  severity: "error",
+                  message: `Error de tipado: '${idTok.value}' es '${tok.value}' (num\xE9rico) y no puede inicializarse con el texto "${rhsFirst.value}".`,
+                  rule: "type-mismatch"
+                });
+              } else if (declaredKind === "string" && rhsFirst.type === "NUMBER" /* NUMBER */ && isSimpleLiteralEnd(rhsSecond)) {
+                extraDiagnostics.push({
+                  line: rhsFirst.line,
+                  column: rhsFirst.column,
+                  severity: "error",
+                  message: `Error de tipado: '${idTok.value}' es '${tok.value}' (texto) y no puede inicializarse con el n\xFAmero ${rhsFirst.value}.`,
+                  rule: "type-mismatch"
+                });
+              }
+            }
+            let pD = 0;
+            while (scan < allTokens.length) {
+              const v = allTokens[scan].value;
+              if (v === "(") pD++;
+              else if (v === ")") pD = Math.max(0, pD - 1);
+              else if (pD === 0 && (v === "," || v === ";")) break;
+              scan++;
+            }
+          }
+          if (allTokens[scan]?.value === ",") {
+            scan++;
+            continue;
+          }
+          break;
+        }
+      }
+    }
+    if (config.rules.checkTyping && tok.type === "IDENTIFIER" /* IDENTIFIER */ && allTokens[i + 1]?.type === "OPERATOR" /* OPERATOR */ && allTokens[i + 1].value === "=" && isStatementBoundaryToken(allTokens[i - 1])) {
+      const varName = tok.value;
+      const expectedType = resolveVarType(varName);
+      const rhsFirst = allTokens[i + 2];
+      const rhsSecond = allTokens[i + 3];
+      if (expectedType && rhsFirst) {
+        const isBuiltin = NUMERIC_BUILTIN_VARS.has(varName.toLowerCase()) && !scopeVarTypes.get(currentScope)?.has(varName.toLowerCase()) && !globalVarTypes.has(varName.toLowerCase());
+        if (expectedType === "number" && rhsFirst.type === "STRING" /* STRING */) {
+          extraDiagnostics.push({
+            line: rhsFirst.line,
+            column: rhsFirst.column,
+            severity: "error",
+            message: isBuiltin ? `Error de tipado: la propiedad num\xE9rica de DIV '${varName}' no admite cadenas de texto ("${rhsFirst.value}").` : `Error de tipado: la variable num\xE9rica '${varName}' no puede recibir la cadena "${rhsFirst.value}".`,
+            rule: isBuiltin ? "builtin-type-mismatch" : "type-mismatch"
+          });
+        } else if (expectedType === "string" && rhsFirst.type === "NUMBER" /* NUMBER */ && isSimpleLiteralEnd(rhsSecond)) {
+          extraDiagnostics.push({
+            line: rhsFirst.line,
+            column: rhsFirst.column,
+            severity: "error",
+            message: `Error de tipado: la variable de texto '${varName}' no puede recibir el valor num\xE9rico ${rhsFirst.value}.`,
+            rule: "type-mismatch"
+          });
+        }
+      }
+    }
+    if (config.rules.checkBuiltinsArgs && tok.type === "IDENTIFIER" /* IDENTIFIER */ && allTokens[i + 1]?.value === "(") {
+      const fnName = tok.value.toLowerCase();
+      if (DIV_BUILTINS.has(fnName)) {
+        const args = splitTopLevelArgs2(allTokens, i + 1);
+        const firstArg = args[0];
+        if (fnName === "set_mode" && firstArg && firstArg.length === 1 && firstArg[0].type === "STRING" /* STRING */) {
+          extraDiagnostics.push({
+            line: firstArg[0].line,
+            column: firstArg[0].column,
+            severity: config.preset === "estricto" ? "error" : "warning",
+            message: `Tipado de argumento en 'set_mode': usa una constante de resoluci\xF3n como 'm640x480' o 'm320x200' en lugar del texto "${firstArg[0].value}".`,
+            rule: "builtin-arg-type"
+          });
+        } else if (fnName === "set_fps" && firstArg && firstArg.length === 1 && firstArg[0].type === "STRING" /* STRING */) {
+          extraDiagnostics.push({
+            line: firstArg[0].line,
+            column: firstArg[0].column,
+            severity: "error",
+            message: `Tipado de argumento en 'set_fps': se esperaba un n\xFAmero entero (ej. 60), no "${firstArg[0].value}".`,
+            rule: "builtin-arg-type"
+          });
+        } else if ((fnName === "load_fpg" || fnName === "load_snd" || fnName === "load_song" || fnName === "load_wav") && firstArg && firstArg.length === 1 && firstArg[0].type === "NUMBER" /* NUMBER */) {
+          extraDiagnostics.push({
+            line: firstArg[0].line,
+            column: firstArg[0].column,
+            severity: "error",
+            message: `Tipado de argumento en '${fnName}': se esperaba una ruta de archivo entre comillas (string), no ${firstArg[0].value}.`,
+            rule: "builtin-arg-type"
+          });
+        } else if (fnName === "advance" && firstArg && firstArg.length === 1 && firstArg[0].type === "STRING" /* STRING */) {
+          extraDiagnostics.push({
+            line: firstArg[0].line,
+            column: firstArg[0].column,
+            severity: "error",
+            message: `Tipado de argumento en 'advance': la velocidad debe ser num\xE9rica, no "${firstArg[0].value}".`,
+            rule: "builtin-arg-type"
+          });
+        } else if (fnName === "rand" && args.length >= 2) {
+          for (const arg of [args[0], args[1]]) {
+            if (arg && arg.length === 1 && arg[0].type === "STRING" /* STRING */) {
+              extraDiagnostics.push({
+                line: arg[0].line,
+                column: arg[0].column,
+                severity: "error",
+                message: `Tipado de argumento en 'rand': los l\xEDmites deben ser num\xE9ricos, no "${arg[0].value}".`,
+                rule: "builtin-arg-type"
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+  closeActiveProcessIfAtTop();
+  if (config.rules.checkLoopFrame && blockStack.length > 0) {
+    for (const entry of blockStack) {
+      if (entry.keyword === "LOOP" && !entry.hasFrame) {
+        extraDiagnostics.push({
+          line: entry.line,
+          column: entry.column,
+          severity: config.preset === "estricto" ? "error" : "warning",
+          message: `Bucle 'LOOP' (l\xEDnea ${entry.line}) sin 'FRAME;': podr\xEDa congelar la ejecuci\xF3n.`,
+          rule: "loop-without-frame"
+        });
+      }
+    }
+  }
+  if (config.rules.checkStyleWarnings && !/\bset_mode\s*\(/i.test(src) && /\bBEGIN\b/i.test(src)) {
+    extraDiagnostics.push({
+      line: 1,
+      column: 1,
+      severity: "info",
+      message: "Modo estricto: se recomienda invocar 'set_mode(m640x480);' al inicio de BEGIN.",
+      rule: "style-missing-set-mode"
+    });
+  }
+  const mergedMap = /* @__PURE__ */ new Map();
+  for (const diag of [...baseDiagnostics, ...extraDiagnostics]) {
+    const key = `${diag.line}:${diag.rule || diag.message}`;
+    if (!mergedMap.has(key)) {
+      mergedMap.set(key, diag);
+    }
+  }
+  const diagnostics = Array.from(mergedMap.values()).sort(
+    (a, b) => a.line - b.line || a.column - b.column
+  );
+  const errorCount = diagnostics.filter((d) => d.severity === "error").length;
+  const warningCount = diagnostics.filter((d) => d.severity === "warning").length;
+  const infoCount = diagnostics.filter((d) => d.severity === "info").length;
+  const typingIssuesCount = diagnostics.filter((d) => d.rule && TYPING_RULES.has(d.rule)).length;
+  const closureIssuesCount = diagnostics.filter((d) => d.rule && CLOSURE_RULES.has(d.rule)).length;
+  const score = Math.max(0, 100 - errorCount * 18 - warningCount * 6 - infoCount * 2);
+  return {
+    config,
+    diagnostics,
+    errorCount,
+    warningCount,
+    infoCount,
+    typingIssuesCount,
+    closureIssuesCount,
+    processesAnalyzed,
+    typedVariables,
+    score,
+    isValid: errorCount === 0
+  };
+}
+
+// src/engine/ai/divCodeRepair.ts
+function repairDivCode(sourceCode) {
+  const initialDiagnostics = lintDivSyntax(sourceCode).diagnostics;
+  let code = (sourceCode || "").replace(/\r\n/g, "\n");
+  const repairsMade = [];
+  if (/^\s*```/m.test(code)) {
+    const stripped = code.replace(/^\s*```[a-zA-Z0-9_-]*\s*\n?/gm, "").replace(/\n?\s*```\s*$/gm, "").trim();
+    if (stripped !== code.trim()) {
+      code = stripped;
+      repairsMade.push("Limpi\xE9 marcas de bloque markdown (```) que imped\xEDan compilar.");
+    }
+  }
+  if (!code.trim()) {
+    const scaffold = `PROGRAM mi_programa;
+
+GLOBAL
+  int score = 0;
+
+BEGIN
+  set_mode(m640x480);
+  set_fps(60);
+  screen_color(rgb(14, 22, 36));
+
+  write(0, 320, 220, 1, "LISTO PARA CREAR EN WXDIV");
+
+  LOOP
+    FRAME;
+  END
+END`;
+    return {
+      fixedCode: scaffold,
+      changed: true,
+      repairsMade: ["Cre\xE9 una estructura base v\xE1lida de PROGRAM para que puedas empezar sin errores."],
+      initialDiagnostics,
+      remainingDiagnostics: lintDivSyntax(scaffold).diagnostics
+    };
+  }
+  if (!/\bPROGRAM\s+[A-Za-z_][A-Za-z0-9_]*\s*;/i.test(code)) {
+    if (/^\s*PROGRAM\b[^\n;]*$/im.test(code)) {
+      code = code.replace(/^(\s*PROGRAM\s+[A-Za-z_][A-Za-z0-9_]*)\s*$/im, "$1;");
+      repairsMade.push("Agregu\xE9 el punto y coma ';' faltante en la cabecera PROGRAM.");
+    } else if (!/\bPROGRAM\b/i.test(code)) {
+      code = `PROGRAM mi_programa;
+
+${code}`;
+      repairsMade.push("A\xF1ad\xED la cabecera 'PROGRAM mi_programa;' al inicio del archivo.");
+    }
+  }
+  const beforeFrame = code;
+  code = code.replace(/\b(FRAME)\b(?![ \t]*[;(])/gi, "$1;");
+  if (code !== beforeFrame) {
+    repairsMade.push("Agregu\xE9 ';' despu\xE9s de instrucciones FRAME.");
+  }
+  const lines = code.split("\n");
+  let fixedStrings = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let inSingle = false;
+    let inDouble = false;
+    for (let c = 0; c < line.length; c++) {
+      const ch = line[c];
+      const prev = c > 0 ? line[c - 1] : "";
+      if (ch === "/" && line[c + 1] === "/" && !inSingle && !inDouble) {
+        break;
+      }
+      if (ch === '"' && !inSingle && prev !== "\\") {
+        inDouble = !inDouble;
+      } else if (ch === "'" && !inDouble && prev !== "\\") {
+        inSingle = !inSingle;
+      }
+    }
+    if (inDouble) {
+      lines[i] = line + (line.trim().endsWith(";") ? '"' : '";');
+      fixedStrings++;
+    } else if (inSingle) {
+      lines[i] = line + (line.trim().endsWith(";") ? "'" : "';");
+      fixedStrings++;
+    }
+  }
+  if (fixedStrings > 0) {
+    code = lines.join("\n");
+    repairsMade.push(`Cerr\xE9 ${fixedStrings} cadena(s) de texto que quedaron abiertas.`);
+  }
+  const beforeTypeFix = code;
+  code = code.replace(
+    /\b(int|byte|word|float|double)\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"(-?\d+(?:\.\d+)?)"(\s*;)/gi,
+    "$1 $2 = $3$4"
+  ).replace(
+    /\b(string)\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(-?\d+(?:\.\d+)?)(\s*;)/gi,
+    '$1 $2 = "$3"$4'
+  );
+  if (code !== beforeTypeFix) {
+    repairsMade.push("Correg\xED literales incompatibles en declaraciones tipadas (int/string).");
+  }
+  for (let pass = 0; pass < 10; pass++) {
+    const diags = lintDivSyntax(code).diagnostics;
+    const baseAndClosureErrors = diags.filter((d) => d.severity === "error");
+    if (baseAndClosureErrors.length === 0) break;
+    let patchedInPass = false;
+    const currentLines = code.split("\n");
+    const declEnd = baseAndClosureErrors.find(
+      (d) => d.rule === "declaration-with-end" || d.rule === "extra-end"
+    );
+    if (declEnd && currentLines[declEnd.line - 1] !== void 0) {
+      currentLines[declEnd.line - 1] = currentLines[declEnd.line - 1].replace(/\bEND\b\s*;?/i, "").trimEnd();
+      code = currentLines.join("\n");
+      repairsMade.push(
+        `Elimin\xE9 un 'END' sobrante en la l\xEDnea ${declEnd.line} (GLOBAL/PRIVATE no llevan END).`
+      );
+      patchedInPass = true;
+      continue;
+    }
+    const repeatUntil = baseAndClosureErrors.find((d) => d.rule === "repeat-needs-until");
+    if (repeatUntil && currentLines[repeatUntil.line - 1] !== void 0) {
+      currentLines[repeatUntil.line - 1] = currentLines[repeatUntil.line - 1].replace(
+        /\bEND\b/i,
+        "UNTIL (false);"
+      );
+      code = currentLines.join("\n");
+      repairsMade.push(
+        `Cambi\xE9 'END' por 'UNTIL (false);' para cerrar REPEAT en la l\xEDnea ${repeatUntil.line}.`
+      );
+      patchedInPass = true;
+      continue;
+    }
+    const unclosedParen = baseAndClosureErrors.find((d) => d.rule === "unclosed-paren");
+    if (unclosedParen && currentLines[unclosedParen.line - 1] !== void 0) {
+      const target = currentLines[unclosedParen.line - 1];
+      if (target.trim().endsWith(";")) {
+        currentLines[unclosedParen.line - 1] = target.replace(/;\s*$/, ");");
+      } else {
+        currentLines[unclosedParen.line - 1] = `${target})`;
+      }
+      code = currentLines.join("\n");
+      repairsMade.push(`Cerr\xE9 el par\xE9ntesis ')' pendiente en la l\xEDnea ${unclosedParen.line}.`);
+      patchedInPass = true;
+      continue;
+    }
+    const unmatchedParen = baseAndClosureErrors.find((d) => d.rule === "unmatched-paren");
+    if (unmatchedParen && currentLines[unmatchedParen.line - 1] !== void 0) {
+      currentLines[unmatchedParen.line - 1] = currentLines[unmatchedParen.line - 1].replace(/\)/, "");
+      code = currentLines.join("\n");
+      repairsMade.push(`Elimin\xE9 un par\xE9ntesis ')' extra en la l\xEDnea ${unmatchedParen.line}.`);
+      patchedInPass = true;
+      continue;
+    }
+    const missingBegin = baseAndClosureErrors.find((d) => d.rule === "process-missing-begin");
+    if (missingBegin && currentLines[missingBegin.line - 1] !== void 0) {
+      let insertLine = missingBegin.line;
+      while (insertLine < currentLines.length && /^\s*(?:PRIVATE|LOCAL|INT|FLOAT|STRING|BYTE|WORD|DOUBLE|CHAR)\b/i.test(
+        currentLines[insertLine]
+      )) {
+        insertLine++;
+      }
+      currentLines.splice(insertLine, 0, "BEGIN", "    FRAME;", "END");
+      code = currentLines.join("\n");
+      repairsMade.push(
+        `A\xF1ad\xED 'BEGIN ... FRAME; END' al proceso declarado en la l\xEDnea ${missingBegin.line}.`
+      );
+      patchedInPass = true;
+      continue;
+    }
+    const unclosedBlock = [...baseAndClosureErrors].reverse().find((d) => d.rule === "unclosed-block") || baseAndClosureErrors.find((d) => d.rule === "unclosed-process");
+    if (unclosedBlock) {
+      let insertAt = currentLines.length;
+      for (let ln = unclosedBlock.line; ln < currentLines.length; ln++) {
+        if (/^\s*(PROCESS|FUNCTION)\b/i.test(currentLines[ln])) {
+          insertAt = ln;
+          break;
+        }
+      }
+      currentLines.splice(insertAt, 0, "END");
+      code = currentLines.join("\n");
+      repairsMade.push(
+        `Agregu\xE9 'END' para cerrar el bloque/proceso abierto en la l\xEDnea ${unclosedBlock.line}.`
+      );
+      patchedInPass = true;
+      continue;
+    }
+    if (!patchedInPass) break;
+  }
+  const loopWithoutFrameRegex = /\bLOOP\b(?![\s\S]*?\bFRAME\b)([\s\S]*?)\bEND\b/gi;
+  if (loopWithoutFrameRegex.test(code)) {
+    code = code.replace(/\bLOOP\b(?![\s\S]*?\bFRAME\b)([\s\S]*?)\bEND\b/gi, (_m, body) => {
+      return `LOOP${body}
+  FRAME;
+END`;
+    });
+    repairsMade.push("A\xF1ad\xED 'FRAME;' dentro de un bucle LOOP para evitar que el juego se congele.");
+  }
+  const audioFixed = repairDivAudioCalls(code);
+  if (audioFixed.repairs.length > 0) {
+    code = audioFixed.code;
+    repairsMade.push(...audioFixed.repairs);
+  }
+  const remainingDiagnostics = lintDivSyntax(code).diagnostics;
+  if (remainingDiagnostics.length === 0) {
+    const parserFallback = validateDivSyntax(code);
+    if (parserFallback.length > 0) {
+      remainingDiagnostics.push(...parserFallback);
+    }
+  }
+  return {
+    fixedCode: code,
+    changed: code !== sourceCode,
+    repairsMade,
+    initialDiagnostics,
+    remainingDiagnostics
+  };
+}
+
+// src/engine/sound_engine.ts
+var SOUND_ENGINE_CAPABILITIES = {
+  waveforms: ["sine", "square", "sawtooth", "triangle"],
+  freqMinHz: 20,
+  freqMaxHz: 4e3,
+  durationMinSec: 0.015,
+  durationMaxSec: 4,
+  volumeMin: 0,
+  volumeMax: 100,
+  playbackRateMin: 0.25,
+  playbackRateMax: 4,
+  bpmMin: 40,
+  bpmMax: 240,
+  loopStyles: ["arcade", "adventure", "boss", "dungeon", "synthwave"]
+};
+var VALID_OSC_TYPES = SOUND_ENGINE_CAPABILITIES.waveforms;
+function clamp(val, min, max, fallback) {
+  const n = typeof val === "number" ? val : Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+function normalizeWaveform(waveform) {
+  if (typeof waveform === "number") {
+    const idx = Math.abs(Math.floor(waveform)) % VALID_OSC_TYPES.length;
+    return VALID_OSC_TYPES[idx];
+  }
+  const s = String(waveform || "square").trim().toLowerCase();
+  if (s === "sine" || s === "sin" || s === "seno") return "sine";
+  if (s === "triangle" || s === "tri" || s === "triangular") return "triangle";
+  if (s === "sawtooth" || s === "saw" || s === "sierra") return "sawtooth";
+  return "square";
+}
+function isAudioUrlOrFile(input) {
+  if (typeof input !== "string") return false;
+  const s = input.trim();
+  if (!s) return false;
+  return /^(https?:\/\/|blob:|data:audio\/|\/|\.\.?\/)/i.test(s) || /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|webm)(\?.*)?$/i.test(s);
+}
+var WebAudioWrapper = class {
+  constructor() {
+    this.ctx = null;
+    this.masterGain = null;
+    this.activeOscillators = /* @__PURE__ */ new Set();
+    this.loopSource = null;
+    this.loopGain = null;
+    this.loopElement = null;
+    this.bufferCache = /* @__PURE__ */ new Map();
+    this.activeLoopToken = 0;
+    this.activeLoopUrl = null;
+    this.unlockListenersBound = false;
+    this.pendingUrlReplay = null;
+    this.isMuted = false;
+    this.masterVolume = 0.85;
+    this.lastError = null;
+  }
+  getAudioContextConstructor() {
+    if (typeof window === "undefined") return null;
+    return window.AudioContext || window.webkitAudioContext || null;
+  }
+  bindGestureUnlockListeners() {
+    if (this.unlockListenersBound || typeof window === "undefined") return;
+    this.unlockListenersBound = true;
+    const unlockHandler = () => {
+      void this.ensureUnlocked().then((ok) => {
+        if (ok && this.pendingUrlReplay) {
+          const pending = this.pendingUrlReplay;
+          this.pendingUrlReplay = null;
+          this.playMusicLoopUrl(pending.url, pending.volume, pending.rate);
+        }
+      });
+    };
+    const opts = { passive: true, capture: true };
+    window.addEventListener("pointerdown", unlockHandler, opts);
+    window.addEventListener("keydown", unlockHandler, opts);
+    window.addEventListener("touchstart", unlockHandler, opts);
+  }
+  ensureContext() {
+    try {
+      const AudioCtx = this.getAudioContextConstructor();
+      if (!AudioCtx) {
+        this.lastError = "Web Audio API no disponible en este entorno.";
+        return null;
+      }
+      if (!this.ctx || this.ctx.state === "closed") {
+        this.ctx = new AudioCtx();
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.setValueAtTime(
+          this.isMuted ? 0 : this.masterVolume,
+          this.ctx.currentTime
+        );
+        this.masterGain.connect(this.ctx.destination);
+        this.lastError = null;
+      }
+      this.bindGestureUnlockListeners();
+      if (this.ctx.state === "suspended") {
+        this.ctx.resume().then(() => {
+          this.lastError = null;
+        }).catch((err) => {
+          this.lastError = err instanceof Error ? err.message : "AudioContext suspendido por pol\xEDtica del navegador.";
+        });
+      }
+      return this.ctx;
+    } catch (err) {
+      this.lastError = err instanceof Error ? err.message : "Error inicializando AudioContext.";
+      this.ctx = null;
+      this.masterGain = null;
+      return null;
+    }
+  }
+  async ensureUnlocked() {
+    const ctx = this.ensureContext();
+    if (!ctx) return false;
+    if (ctx.state === "running") return true;
+    try {
+      await ctx.resume();
+      this.lastError = null;
+      return ctx.state === "running";
+    } catch (err) {
+      this.lastError = err instanceof Error ? err.message : "No se pudo reanudar AudioContext.";
+      return false;
+    }
+  }
+  getStatus() {
+    return {
+      supported: this.getAudioContextConstructor() !== null,
+      state: this.ctx ? this.ctx.state : "unavailable",
+      muted: this.isMuted,
+      masterVolume: Math.round(this.masterVolume * 100),
+      activeLoopUrl: this.activeLoopUrl,
+      isLoopPlaying: Boolean(this.loopSource || this.loopElement && !this.loopElement.paused),
+      lastError: this.lastError
+    };
+  }
+  setMasterVolume(volPercent = 85) {
+    const clamped = clamp(volPercent, 0, 100, 85);
+    this.masterVolume = clamped / 100;
+    try {
+      if (this.ctx && this.masterGain) {
+        this.masterGain.gain.setValueAtTime(
+          this.isMuted ? 0 : this.masterVolume,
+          this.ctx.currentTime
+        );
+      }
+      if (this.loopElement) {
+        this.loopElement.volume = this.isMuted ? 0 : this.masterVolume;
+      }
+    } catch (err) {
+      this.lastError = err instanceof Error ? err.message : "Error ajustando volumen.";
+    }
+    return Math.round(clamped);
+  }
+  setMuted(muted) {
+    this.isMuted = Boolean(muted);
+    try {
+      if (this.ctx && this.masterGain) {
+        this.masterGain.gain.setValueAtTime(
+          this.isMuted ? 0 : this.masterVolume,
+          this.ctx.currentTime
+        );
+      }
+      if (this.loopElement) {
+        this.loopElement.volume = this.isMuted ? 0 : this.masterVolume;
+      }
+    } catch {
+    }
+    return this.isMuted ? 1 : 0;
+  }
+  /**
+   * Starts a looping background music track from an audio URL (mp3/wav/ogg/data-uri).
+   * Gracefully handles autoplay blocks, CORS errors, and decode failures.
+   */
+  playMusicLoopUrl(url, volumePercent = 70, playbackRate = 1) {
+    const cleanUrl = String(url || "").trim();
+    if (!cleanUrl) {
+      this.lastError = "URL de audio vac\xEDa.";
+      return 0;
+    }
+    const volNorm = clamp(volumePercent, 0, 100, 70) / 100;
+    const rate = clamp(playbackRate, 0.25, 4, 1);
+    this.stopMusicLoopUrl();
+    const token = ++this.activeLoopToken;
+    this.activeLoopUrl = cleanUrl;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) {
+      return 0;
+    }
+    if (ctx.state === "suspended") {
+      this.pendingUrlReplay = { url: cleanUrl, volume: volNorm * 100, rate };
+    }
+    const startDecodedBuffer = (audioBuf) => {
+      if (token !== this.activeLoopToken) return;
+      try {
+        const activeCtx = this.ensureContext();
+        if (!activeCtx || !this.masterGain) return;
+        const source = activeCtx.createBufferSource();
+        source.buffer = audioBuf;
+        source.loop = true;
+        source.playbackRate.setValueAtTime(rate, activeCtx.currentTime);
+        const gain = activeCtx.createGain();
+        gain.gain.setValueAtTime(volNorm, activeCtx.currentTime);
+        source.connect(gain);
+        gain.connect(this.masterGain);
+        source.start(activeCtx.currentTime);
+        this.loopSource = source;
+        this.loopGain = gain;
+        this.lastError = null;
+      } catch (err) {
+        this.lastError = err instanceof Error ? err.message : "Error reproduciendo bucle WebAudio.";
+      }
+    };
+    const cached = this.bufferCache.get(cleanUrl);
+    if (cached) {
+      startDecodedBuffer(cached);
+      return 1;
+    }
+    if (typeof fetch !== "function") {
+      return this.fallbackHtmlAudioLoop(cleanUrl, volNorm, rate, token);
+    }
+    void fetch(cleanUrl).then((res) => {
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} al cargar audio: ${cleanUrl}`);
+      }
+      return res.arrayBuffer();
+    }).then((arrayBuf) => {
+      const activeCtx = this.ensureContext();
+      if (!activeCtx) throw new Error("AudioContext no disponible.");
+      return activeCtx.decodeAudioData(arrayBuf.slice(0));
+    }).then((decoded) => {
+      if (token !== this.activeLoopToken) return;
+      this.bufferCache.set(cleanUrl, decoded);
+      startDecodedBuffer(decoded);
+    }).catch((err) => {
+      if (token !== this.activeLoopToken) return;
+      this.lastError = err instanceof Error ? err.message : "No se pudo decodificar el audio.";
+      this.fallbackHtmlAudioLoop(cleanUrl, volNorm, rate, token);
+    });
+    return 1;
+  }
+  fallbackHtmlAudioLoop(url, volNorm, rate, token) {
+    if (typeof Audio === "undefined" || token !== this.activeLoopToken) return 0;
+    try {
+      const el = new Audio(url);
+      el.loop = true;
+      el.volume = this.isMuted ? 0 : Math.max(0, Math.min(1, volNorm * this.masterVolume));
+      el.playbackRate = rate;
+      this.loopElement = el;
+      const playPromise = el.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch((err) => {
+          this.lastError = err instanceof Error ? err.message : "Autoplay de audio bloqueado por el navegador.";
+        });
+      }
+      return 1;
+    } catch (err) {
+      this.lastError = err instanceof Error ? err.message : "Error en fallback HTMLAudioElement.";
+      return 0;
+    }
+  }
+  stopMusicLoopUrl() {
+    this.activeLoopToken++;
+    this.activeLoopUrl = null;
+    this.pendingUrlReplay = null;
+    if (this.loopSource) {
+      try {
+        this.loopSource.stop();
+      } catch {
+      }
+      try {
+        this.loopSource.disconnect();
+      } catch {
+      }
+      this.loopSource = null;
+    }
+    if (this.loopGain) {
+      try {
+        this.loopGain.disconnect();
+      } catch {
+      }
+      this.loopGain = null;
+    }
+    if (this.loopElement) {
+      try {
+        this.loopElement.pause();
+        this.loopElement.currentTime = 0;
+      } catch {
+      }
+      this.loopElement = null;
+    }
+    return 0;
+  }
+  /**
+   * Synthesizes a procedural SFX oscillator tone safely.
+   * Accepts `duration` either in seconds (<= 10, e.g. 0.25) or milliseconds (> 10, e.g. 250).
+   */
+  sfxSynth(freq = 440, duration = 0.2, waveform = "square", volumePercent = 65) {
+    if (this.isMuted) return 0;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return 0;
+    try {
+      const safeFreq = clamp(freq, 20, 4e3, 440);
+      const rawDur = clamp(duration, 0.015, 5e3, 0.2);
+      const durSec = clamp(rawDur > 10 ? rawDur / 1e3 : rawDur, 0.015, 4, 0.2);
+      const safeVol = clamp(volumePercent, 0, 100, 65) / 100 * 0.35;
+      const oscType = normalizeWaveform(waveform);
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = oscType;
+      osc.frequency.setValueAtTime(safeFreq, now);
+      const attack = Math.min(0.012, durSec * 0.2);
+      gain.gain.setValueAtTime(1e-4, now);
+      gain.gain.linearRampToValueAtTime(Math.max(1e-3, safeVol), now + attack);
+      gain.gain.exponentialRampToValueAtTime(1e-4, now + durSec);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      this.activeOscillators.add(osc);
+      osc.onended = () => {
+        this.activeOscillators.delete(osc);
+        try {
+          osc.disconnect();
+          gain.disconnect();
+        } catch {
+        }
+      };
+      osc.start(now);
+      osc.stop(now + durSec + 0.01);
+      return 1;
+    } catch (err) {
+      this.lastError = err instanceof Error ? err.message : "Error sintetizando efecto SFX.";
+      return 0;
+    }
+  }
+  stopAll() {
+    this.stopMusicLoopUrl();
+    this.activeOscillators.forEach((osc) => {
+      try {
+        osc.stop();
+        osc.disconnect();
+      } catch {
+      }
+    });
+    this.activeOscillators.clear();
+  }
+};
+var webAudioSoundEngine = new WebAudioWrapper();
+
+// src/engine/audioSequenceGenerator.ts
+var activeEditorBridge = null;
+function getDivEditorBridge() {
+  return activeEditorBridge;
+}
+function clampFreqHz(freq) {
+  return Math.round(
+    Math.max(
+      SOUND_ENGINE_CAPABILITIES.freqMinHz,
+      Math.min(SOUND_ENGINE_CAPABILITIES.freqMaxHz, freq)
+    )
+  );
+}
+function clampDurationSec(sec) {
+  const clamped = Math.max(
+    SOUND_ENGINE_CAPABILITIES.durationMinSec,
+    Math.min(SOUND_ENGINE_CAPABILITIES.durationMaxSec, sec)
+  );
+  return Number(clamped.toFixed(3));
+}
+function clampWaveform(wf) {
+  const low = wf.trim().toLowerCase();
+  if (SOUND_ENGINE_CAPABILITIES.waveforms.includes(low)) {
+    return low;
+  }
+  return "square";
+}
+function clampVol(vol) {
+  return sanitizeVolume(vol, 70);
+}
+function clampRate(rate) {
+  const clamped = Math.max(
+    SOUND_ENGINE_CAPABILITIES.playbackRateMin,
+    Math.min(SOUND_ENGINE_CAPABILITIES.playbackRateMax, rate)
+  );
+  return Number(clamped.toFixed(2));
+}
+function safeSynthCall(freq, durationSec, waveform, volume) {
+  return `sfx_synth(${clampFreqHz(freq)}, ${clampDurationSec(durationSec)}, ${JSON.stringify(
+    clampWaveform(waveform)
+  )}, ${clampVol(volume)});`;
+}
+function safeLoopCall(styleOrUrl, bpmOrVol, volOrRate, isUrl) {
+  if (isUrl) {
+    return `play_music_loop(${JSON.stringify(styleOrUrl)}, ${clampVol(bpmOrVol)}, ${clampRate(
+      volOrRate
+    )});`;
+  }
+  return `play_music_loop(${JSON.stringify(styleOrUrl)}, ${sanitizeBpm(
+    bpmOrVol,
+    120
+  )}, ${clampVol(volOrRate)});`;
+}
+function normalizeAudioSequenceType(rawType) {
+  const normalized = String(rawType || "music").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (!normalized) return "music";
+  if (isAudioUrlOrFile(normalized) || normalized === "url" || normalized === "url_loop" || normalized === "stream" || normalized === "mp3" || normalized === "ogg" || normalized === "wav") {
+    return "url_loop";
+  }
+  if (normalized.includes("boss") || normalized.includes("jefe") || normalized.includes("batalla")) {
+    return "boss";
+  }
+  if (normalized.includes("advent") || normalized.includes("avent") || normalized.includes("rpg")) {
+    return "adventure";
+  }
+  if (normalized.includes("dung") || normalized.includes("mazm") || normalized.includes("horror") || normalized.includes("terror")) {
+    return "dungeon";
+  }
+  if (normalized.includes("synthwave") || normalized.includes("cyber") || normalized.includes("neon")) {
+    return "synthwave";
+  }
+  if (normalized.includes("ambient") || normalized.includes("atm") || normalized.includes("chill")) {
+    return "ambient";
+  }
+  if (normalized.includes("laser") || normalized.includes("disparo") || normalized.includes("shoot")) {
+    return "laser";
+  }
+  if (normalized.includes("explos") || normalized.includes("boom") || normalized.includes("bomba")) {
+    return "explosion";
+  }
+  if (normalized.includes("coin") || normalized.includes("moneda") || normalized.includes("gem") || normalized.includes("premio")) {
+    return "coin";
+  }
+  if (normalized.includes("jump") || normalized.includes("salto")) {
+    return "jump";
+  }
+  if (normalized.includes("hit") || normalized.includes("golpe") || normalized.includes("dano") || normalized.includes("impact")) {
+    return "hit";
+  }
+  if (normalized.includes("power") || normalized.includes("mejora") || normalized.includes("levelup")) {
+    return "powerup";
+  }
+  if (normalized.includes("blip") || normalized.includes("ui") || normalized.includes("menu") || normalized.includes("click")) {
+    return "blip";
+  }
+  if (normalized.includes("seq") || normalized.includes("secuen") || normalized.includes("arpeg") || normalized.includes("melod")) {
+    return "sequencer";
+  }
+  if (normalized.includes("hybrid") || normalized.includes("hibrid") || normalized.includes("full") || normalized.includes("completo")) {
+    return "hybrid";
+  }
+  if (normalized.includes("sfx") || normalized.includes("fx") || normalized.includes("efect") || normalized.includes("synth") || normalized.includes("sonido")) {
+    return "sfx";
+  }
+  if (normalized.includes("arcade") || normalized.includes("retro") || normalized.includes("chiptune")) {
+    return "arcade";
+  }
+  return "music";
+}
+function normalizeAudioSequenceComplexity(rawComplexity) {
+  if (typeof rawComplexity === "number" && Number.isFinite(rawComplexity)) {
+    if (rawComplexity <= 1) return "simple";
+    if (rawComplexity >= 3) return "high";
+    return "medium";
+  }
+  const norm = String(rawComplexity || "medium").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (norm === "1" || norm === "simple" || norm === "basic" || norm === "basico" || norm === "basica" || norm === "low" || norm === "bajo" || norm === "baja" || norm === "facil" || norm === "minimo") {
+    return "simple";
+  }
+  if (norm === "3" || norm === "high" || norm === "alto" || norm === "alta" || norm === "complex" || norm === "complejo" || norm === "compleja" || norm === "advanced" || norm === "avanzado" || norm === "avanzada" || norm === "pro" || norm === "full") {
+    return "high";
+  }
+  return "medium";
+}
+function getMusicStyleParams(seqType, explicitStyle) {
+  const style = explicitStyle || (seqType === "boss" ? "boss" : seqType === "adventure" || seqType === "ambient" ? "adventure" : seqType === "dungeon" ? "dungeon" : seqType === "synthwave" ? "synthwave" : "arcade");
+  switch (style) {
+    case "boss":
+      return {
+        style,
+        bpm: 152,
+        vol: 72,
+        leadFreqs: [330, 392, 440, 523],
+        bassFreqs: [110, 147],
+        wave: "sawtooth"
+      };
+    case "adventure":
+      return {
+        style,
+        bpm: 104,
+        vol: 65,
+        leadFreqs: [440, 523, 587, 659],
+        bassFreqs: [165, 196],
+        wave: "triangle"
+      };
+    case "dungeon":
+      return {
+        style,
+        bpm: 88,
+        vol: 62,
+        leadFreqs: [220, 233, 294, 262],
+        bassFreqs: [82, 98],
+        wave: "sine"
+      };
+    case "synthwave":
+      return {
+        style,
+        bpm: 124,
+        vol: 70,
+        leadFreqs: [440, 659, 523, 784],
+        bassFreqs: [110, 131],
+        wave: "sawtooth"
+      };
+    default:
+      return {
+        style: "arcade",
+        bpm: 128,
+        vol: 68,
+        leadFreqs: [440, 523, 659, 587],
+        bassFreqs: [147, 196],
+        wave: "square"
+      };
+  }
+}
+function getSfxPresetSteps(seqType) {
+  switch (seqType) {
+    case "laser":
+      return {
+        label: "L\xE1ser Sintetizado",
+        primaryCalls: [
+          safeSynthCall(1320, 0.06, "sawtooth", 70),
+          safeSynthCall(740, 0.09, "square", 62)
+        ],
+        accentCalls: [
+          safeSynthCall(1680, 0.04, "sine", 55),
+          safeSynthCall(420, 0.11, "triangle", 58)
+        ]
+      };
+    case "explosion":
+      return {
+        label: "Explosi\xF3n Retro",
+        primaryCalls: [
+          safeSynthCall(145, 0.14, "sawtooth", 85),
+          safeSynthCall(72, 0.32, "triangle", 90)
+        ],
+        accentCalls: [
+          safeSynthCall(98, 0.24, "square", 75),
+          safeSynthCall(48, 0.42, "sine", 82)
+        ]
+      };
+    case "coin":
+      return {
+        label: "Moneda / Coleccionable",
+        primaryCalls: [
+          safeSynthCall(988, 0.07, "square", 72),
+          safeSynthCall(1319, 0.18, "square", 76)
+        ],
+        accentCalls: [
+          safeSynthCall(1568, 0.14, "triangle", 64),
+          safeSynthCall(1976, 0.22, "sine", 55)
+        ]
+      };
+    case "jump":
+      return {
+        label: "Salto Arcade",
+        primaryCalls: [
+          safeSynthCall(280, 0.06, "square", 68),
+          safeSynthCall(520, 0.14, "triangle", 72)
+        ],
+        accentCalls: [
+          safeSynthCall(760, 0.1, "sine", 58),
+          safeSynthCall(390, 0.08, "square", 60)
+        ]
+      };
+    case "hit":
+      return {
+        label: "Impacto / Da\xF1o",
+        primaryCalls: [
+          safeSynthCall(190, 0.09, "sawtooth", 78),
+          safeSynthCall(110, 0.16, "square", 74)
+        ],
+        accentCalls: [
+          safeSynthCall(82, 0.2, "triangle", 70),
+          safeSynthCall(240, 0.06, "sawtooth", 65)
+        ]
+      };
+    case "powerup":
+      return {
+        label: "Power-Up Ascendente",
+        primaryCalls: [
+          safeSynthCall(440, 0.08, "triangle", 68),
+          safeSynthCall(554, 0.08, "square", 70),
+          safeSynthCall(659, 0.12, "square", 74),
+          safeSynthCall(880, 0.22, "sine", 78)
+        ],
+        accentCalls: [
+          safeSynthCall(1109, 0.18, "triangle", 64),
+          safeSynthCall(1319, 0.24, "sine", 60)
+        ]
+      };
+    case "blip":
+      return {
+        label: "Blip de Interfaz",
+        primaryCalls: [
+          safeSynthCall(784, 0.045, "sine", 58),
+          safeSynthCall(1047, 0.06, "triangle", 52)
+        ],
+        accentCalls: [
+          safeSynthCall(587, 0.04, "sine", 50),
+          safeSynthCall(1175, 0.05, "sine", 48)
+        ]
+      };
+    default:
+      return {
+        label: "Pack SFX Sintetizados",
+        primaryCalls: [
+          safeSynthCall(880, 0.08, "square", 70),
+          safeSynthCall(440, 0.16, "triangle", 72),
+          safeSynthCall(140, 0.28, "sawtooth", 78)
+        ],
+        accentCalls: [
+          safeSynthCall(1319, 0.14, "sine", 66),
+          safeSynthCall(659, 0.18, "square", 65)
+        ]
+      };
+  }
+}
+function buildBlueprint(seqType, complexity, options) {
+  const isUrlLoop = seqType === "url_loop" || isAudioUrlOrFile(options?.url);
+  const trackUrl = isUrlLoop && isAudioUrlOrFile(options?.url) ? String(options?.url).trim() : "assets/audio/bgm_arcade.mp3";
+  const isMusicOnly = seqType === "music" || seqType === "arcade" || seqType === "adventure" || seqType === "boss" || seqType === "dungeon" || seqType === "synthwave" || seqType === "url_loop" || seqType === "ambient";
+  const isSequencerOrHybrid = seqType === "sequencer" || seqType === "hybrid";
+  const musicCfg = getMusicStyleParams(seqType, options?.style);
+  const sfxCfg = getSfxPresetSteps(seqType);
+  if (complexity === "simple") {
+    if (isUrlLoop) {
+      return {
+        title: "Bucle Musical por URL (Simple)",
+        summary: "Inicia reproducci\xF3n en bucle desde URL/archivo usando `play_music_loop(url, volumen)` y permite detenerla con `[M]`.",
+        programName: "secuencia_audio_url",
+        globalsBlock: `musica_activa = 1;`,
+        initBlock: safeLoopCall(trackUrl, 70, 1, true),
+        loopBlock: `IF (key(_m) AND is_music_loop_playing() == 1)
+  stop_music_loop();
+  musica_activa = 0;
+END`,
+        processesBlock: "",
+        standaloneHudTitle: "BUCLE MUSICAL URL (SOUND_ENGINE)",
+        standaloneHudHelp: "[M] DETENER MUSICA"
+      };
+    }
+    if (isMusicOnly) {
+      return {
+        title: `Bucle Musical ${musicCfg.style.toUpperCase()} (Simple)`,
+        summary: "Bucle musical chiptune validado con `play_music_loop()` y control r\xE1pido de pausa.",
+        programName: `secuencia_bgm_${musicCfg.style}`,
+        globalsBlock: `musica_activa = 1;
+bgm_bpm = ${musicCfg.bpm};`,
+        initBlock: safeLoopCall(musicCfg.style, musicCfg.bpm, musicCfg.vol, false),
+        loopBlock: `IF (key(_m) AND is_music_loop_playing() == 1)
+  stop_music_loop();
+  musica_activa = 0;
+END`,
+        processesBlock: "",
+        standaloneHudTitle: `BUCLE MUSICAL ${musicCfg.style.toUpperCase()}`,
+        standaloneHudHelp: "[M] DETENER MUSICA"
+      };
+    }
+    if (isSequencerOrHybrid) {
+      return {
+        title: "Secuencia H\xEDbrida Simple (BGM + sfx_synth)",
+        summary: "Combina `play_music_loop()` con un acento mel\xF3dico validado mediante `sfx_synth()`.",
+        programName: "secuencia_audio_hibrida",
+        globalsBlock: `musica_activa = 1;
+sfx_cooldown = 0;`,
+        initBlock: `${safeLoopCall(musicCfg.style, musicCfg.bpm, musicCfg.vol, false)}
+${safeSynthCall(
+          musicCfg.leadFreqs[0],
+          0.18,
+          musicCfg.wave,
+          65
+        )}`,
+        loopBlock: `IF (sfx_cooldown > 0) sfx_cooldown--; END
+IF (key(_space) AND sfx_cooldown <= 0)
+  ${safeSynthCall(
+          musicCfg.leadFreqs[2],
+          0.16,
+          musicCfg.wave,
+          68
+        )}
+  sfx_cooldown = 12;
+END`,
+        processesBlock: "",
+        standaloneHudTitle: "SECUENCIA HIBRIDA SIMPLE",
+        standaloneHudHelp: "[ESPACIO] DISPARAR SYNTH  [M] SILENCIAR"
+      };
+    }
+    const primaryLine = sfxCfg.primaryCalls.join("\n  ");
+    return {
+      title: `${sfxCfg.label} (Simple)`,
+      summary: "Disparo r\xE1pido y seguro de efectos WebAudio usando `sfx_synth(freq, duration, waveform, volume)`.",
+      programName: `secuencia_sfx_${seqType}`,
+      globalsBlock: `sfx_cooldown = 0;`,
+      initBlock: sfxCfg.primaryCalls[0],
+      loopBlock: `IF (sfx_cooldown > 0) sfx_cooldown--; END
+IF (key(_space) AND sfx_cooldown <= 0)
+  ${primaryLine}
+  sfx_cooldown = 14;
+END`,
+      processesBlock: "",
+      standaloneHudTitle: `SINTETIZADOR ${sfxCfg.label.toUpperCase()}`,
+      standaloneHudHelp: "[ESPACIO] REPRODUCIR SFX_SYNTH"
+    };
+  }
+  if (complexity === "medium") {
+    if (isMusicOnly || isSequencerOrHybrid) {
+      const loopStartLine = isUrlLoop ? safeLoopCall(trackUrl, 72, 1, true) : safeLoopCall(musicCfg.style, musicCfg.bpm, musicCfg.vol, false);
+      return {
+        title: `Controlador BGM + Synth (${isUrlLoop ? "URL" : musicCfg.style}, Medio)`,
+        summary: "Proceso dedicado `controlador_bgm_loop()` que gestiona `play_music_loop()`, pausa/reanudaci\xF3n con `[M]` y acentos arm\xF3nicos `sfx_synth()` sin saturar el audio.",
+        programName: `audio_ctrl_${isUrlLoop ? "url" : musicCfg.style}`,
+        globalsBlock: `musica_activa = 1;
+bgm_paso = 0;`,
+        initBlock: loopStartLine,
+        loopBlock: "",
+        processesBlock: `PROCESS controlador_bgm_loop()
+PRIVATE
+  bloqueo_tecla = 0;
+  tick_paso = 0;
+BEGIN
+  LOOP
+    IF (bloqueo_tecla > 0)
+      bloqueo_tecla--;
+    END
+    IF (key(_m) AND bloqueo_tecla <= 0)
+      bloqueo_tecla = 16;
+      IF (musica_activa == 1)
+        musica_activa = 0;
+        stop_music_loop();
+      ELSE
+        musica_activa = 1;
+        ${loopStartLine}
+      END
+    END
+    IF (key(_1) AND bloqueo_tecla <= 0)
+      bloqueo_tecla = 10;
+      ${safeSynthCall(musicCfg.leadFreqs[0], 0.14, musicCfg.wave, 66)}
+    END
+    IF (key(_2) AND bloqueo_tecla <= 0)
+      bloqueo_tecla = 10;
+      ${safeSynthCall(musicCfg.leadFreqs[2], 0.16, "triangle", 68)}
+    END
+    IF (musica_activa == 1)
+      tick_paso++;
+      IF (tick_paso >= 18)
+        tick_paso = 0;
+        bgm_paso = (bgm_paso + 1) % 4;
+        IF (bgm_paso == 0)
+          ${safeSynthCall(musicCfg.bassFreqs[0], 0.14, "triangle", 42)}
+        ELSE
+          IF (bgm_paso == 2)
+            ${safeSynthCall(musicCfg.bassFreqs[1], 0.12, "sine", 40)}
+          END
+        END
+      END
+    END
+    FRAME;
+  END
+END`,
+        standaloneHudTitle: `CONTROLADOR DE AUDIO ${musicCfg.style.toUpperCase()}`,
+        standaloneHudHelp: "[M] PLAY/STOP BUCLE  [1/2] DISPARAR ACENTOS SYNTH"
+      };
+    }
+    return {
+      title: `Controlador ${sfxCfg.label} (Medio)`,
+      summary: "Proceso `controlador_sfx_synth()` con anti-rebote y m\xFAltiples capas de frecuencia/forma de onda compatibles con `sound_engine.ts`.",
+      programName: `ctrl_sfx_${seqType}`,
+      globalsBlock: `sfx_contador = 0;
+sfx_activo = 1;`,
+      initBlock: sfxCfg.primaryCalls[0],
+      loopBlock: "",
+      processesBlock: `PROCESS controlador_sfx_synth()
+PRIVATE
+  cooldown = 0;
+BEGIN
+  LOOP
+    IF (cooldown > 0)
+      cooldown--;
+    END
+    IF (key(_space) AND cooldown <= 0)
+      cooldown = 12;
+      sfx_contador++;
+      ${sfxCfg.primaryCalls.join("\n      ")}
+    END
+    IF (key(_1) AND cooldown <= 0)
+      cooldown = 10;
+      sfx_contador++;
+      ${sfxCfg.accentCalls[0]}
+    END
+    IF (key(_2) AND cooldown <= 0)
+      cooldown = 10;
+      sfx_contador++;
+      ${sfxCfg.accentCalls[1] || sfxCfg.primaryCalls[0]}
+    END
+    FRAME;
+  END
+END`,
+      standaloneHudTitle: `SINTETIZADOR INTERACTIVO: ${sfxCfg.label.toUpperCase()}`,
+      standaloneHudHelp: "[ESPACIO] EFECTO PRINCIPAL  [1/2] VARIACIONES WAVEFORM"
+    };
+  }
+  const startMusicCmd = isUrlLoop ? safeLoopCall(trackUrl, 72, 1, true) : safeLoopCall(musicCfg.style, musicCfg.bpm, musicCfg.vol, false);
+  return {
+    title: `Secuenciador Polif\xF3nico & Motor Audio (${isUrlLoop ? "URL" : seqType.toUpperCase()}, Avanzado)`,
+    summary: "Arquitectura completa con `play_music_loop()`, bus de estado global y proceso secuenciador de 8 pasos con 4 formas de onda (`square`, `triangle`, `sawtooth`, `sine`) + disparos `sfx_synth()`.",
+    programName: `motor_audio_avanzado_${isUrlLoop ? "url" : seqType}`,
+    globalsBlock: `musica_activa = 1;
+secuencia_paso = 0;
+secuencia_velocidad = 10;
+ultimo_tono_hz = ${musicCfg.leadFreqs[0]};
+fx_disparados = 0;`,
+    initBlock: startMusicCmd,
+    loopBlock: "",
+    processesBlock: `PROCESS secuenciador_sfx_synth()
+PRIVATE
+  tick = 0;
+  key_lock = 0;
+  modo_synth = 1;
+BEGIN
+  LOOP
+    IF (key_lock > 0)
+      key_lock--;
+    END
+
+    IF (key(_m) AND key_lock <= 0)
+      key_lock = 16;
+      IF (is_music_loop_playing() == 1 OR musica_activa == 1)
+        musica_activa = 0;
+        stop_music_loop();
+      ELSE
+        musica_activa = 1;
+        ${startMusicCmd}
+      END
+    END
+
+    IF (key(_up) AND key_lock <= 0)
+      key_lock = 8;
+      IF (secuencia_velocidad > 4)
+        secuencia_velocidad--;
+      END
+    END
+    IF (key(_down) AND key_lock <= 0)
+      key_lock = 8;
+      IF (secuencia_velocidad < 24)
+        secuencia_velocidad++;
+      END
+    END
+
+    IF (key(_space) AND key_lock <= 0)
+      key_lock = 10;
+      fx_disparados++;
+      ${sfxCfg.primaryCalls.join("\n      ")}
+    END
+    IF (key(_1) AND key_lock <= 0)
+      key_lock = 10;
+      modo_synth = 1;
+      fx_disparados++;
+      ${safeSynthCall(988, 0.08, "square", 72)}
+      ${safeSynthCall(1319, 0.16, "triangle", 74)}
+    END
+    IF (key(_2) AND key_lock <= 0)
+      key_lock = 10;
+      modo_synth = 2;
+      fx_disparados++;
+      ${safeSynthCall(1320, 0.06, "sawtooth", 72)}
+      ${safeSynthCall(660, 0.1, "square", 66)}
+    END
+    IF (key(_3) AND key_lock <= 0)
+      key_lock = 12;
+      modo_synth = 3;
+      fx_disparados++;
+      ${safeSynthCall(140, 0.14, "sawtooth", 82)}
+      ${safeSynthCall(70, 0.28, "triangle", 85)}
+    END
+
+    IF (musica_activa == 1)
+      tick++;
+      IF (tick >= secuencia_velocidad)
+        tick = 0;
+        secuencia_paso = (secuencia_paso + 1) % 8;
+
+        IF (secuencia_paso == 0)
+          ultimo_tono_hz = ${musicCfg.leadFreqs[0]};
+          ${safeSynthCall(musicCfg.leadFreqs[0], 0.14, musicCfg.wave, 52)}
+          ${safeSynthCall(musicCfg.bassFreqs[0], 0.18, "triangle", 46)}
+        END
+        IF (secuencia_paso == 2)
+          ultimo_tono_hz = ${musicCfg.leadFreqs[1]};
+          ${safeSynthCall(musicCfg.leadFreqs[1], 0.12, "square", 48)}
+        END
+        IF (secuencia_paso == 4)
+          ultimo_tono_hz = ${musicCfg.leadFreqs[2]};
+          ${safeSynthCall(musicCfg.leadFreqs[2], 0.15, "sawtooth", 50)}
+          ${safeSynthCall(musicCfg.bassFreqs[1], 0.18, "sine", 44)}
+        END
+        IF (secuencia_paso == 6)
+          ultimo_tono_hz = ${musicCfg.leadFreqs[3]};
+          ${safeSynthCall(musicCfg.leadFreqs[3], 0.16, "triangle", 48)}
+        END
+      END
+    END
+
+    FRAME;
+  END
+END`,
+    standaloneHudTitle: `MOTOR AUDIO AVANZADO (${isUrlLoop ? "URL LOOP" : musicCfg.style.toUpperCase()})`,
+    standaloneHudHelp: "[M] PLAY/STOP BUCLE  [ARRIBA/ABAJO] TEMPO  [ESPACIO/1/2/3] SFX_SYNTH"
+  };
+}
+function buildStandaloneProgramFromBlueprint(bp) {
+  const procMatch = bp.processesBlock.match(/\bPROCESS\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/i);
+  const spawnLine = procMatch ? `  ${procMatch[1]}();` : "";
+  const lines = [
+    `PROGRAM ${bp.programName};`,
+    "",
+    "GLOBAL",
+    ...bp.globalsBlock.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => `  ${l}`),
+    "",
+    "BEGIN",
+    "  set_mode(m640x480);",
+    "  set_fps(60);",
+    "  screen_color(rgb(14, 20, 38));",
+    `  write(0, 24, 24, 0, ${JSON.stringify(bp.standaloneHudTitle)});`,
+    `  write(0, 24, 52, 0, ${JSON.stringify(bp.standaloneHudHelp)});`
+  ];
+  if (bp.initBlock.trim()) {
+    for (const l of bp.initBlock.split("\n")) {
+      if (l.trim()) lines.push(`  ${l.trim()}`);
+    }
+  }
+  if (spawnLine) {
+    lines.push(spawnLine);
+  }
+  lines.push("  LOOP");
+  if (bp.loopBlock.trim()) {
+    for (const l of bp.loopBlock.split("\n")) {
+      if (l.trim()) lines.push(`    ${l.trim()}`);
+    }
+  }
+  lines.push("    FRAME;");
+  lines.push("  END");
+  lines.push("END");
+  if (bp.processesBlock.trim()) {
+    lines.push("");
+    lines.push(bp.processesBlock.trim());
+  }
+  return lines.join("\n");
+}
+function buildSnippetFromBlueprint(bp) {
+  const parts = [];
+  if (bp.initBlock.trim()) parts.push(bp.initBlock.trim());
+  if (bp.loopBlock.trim()) parts.push(bp.loopBlock.trim());
+  if (bp.processesBlock.trim()) parts.push(bp.processesBlock.trim());
+  return parts.join("\n\n").trim();
+}
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function mergeAudioBlueprintIntoProgram(existingCode, bp) {
+  const existing = (existingCode || "").trim();
+  if (!existing || !/\bPROGRAM\s+[a-zA-Z0-9_]+/i.test(existing)) {
+    return buildStandaloneProgramFromBlueprint(bp);
+  }
+  let updated = existing;
+  const globalLines = bp.globalsBlock.split("\n").map((l) => l.trim()).filter(Boolean);
+  const missingGlobals = [];
+  for (const gLine of globalLines) {
+    const varMatch = gLine.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*=/);
+    if (varMatch) {
+      const varName = varMatch[1];
+      if (!new RegExp(`\\b${escapeRegExp(varName)}\\b`, "i").test(updated)) {
+        missingGlobals.push(`  ${gLine}`);
+      }
+    }
+  }
+  if (missingGlobals.length > 0) {
+    if (/\bGLOBAL\b/i.test(updated)) {
+      updated = updated.replace(/\bGLOBAL\b/i, `GLOBAL
+${missingGlobals.join("\n")}`);
+    } else {
+      updated = updated.replace(
+        /(\bBEGIN\b)/i,
+        `GLOBAL
+${missingGlobals.join("\n")}
+
+$1`
+      );
+    }
+  }
+  const procMatch = bp.processesBlock.match(/\bPROCESS\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/i);
+  const procName = procMatch ? procMatch[1] : null;
+  const initLinesToInsert = [];
+  if (bp.initBlock.trim()) {
+    for (const line of bp.initBlock.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      if (/^play_music_loop\s*\(/i.test(trimmed) && /\bplay_music_loop\s*\(/i.test(updated)) {
+        continue;
+      }
+      initLinesToInsert.push(`  ${trimmed}`);
+    }
+  }
+  if (procName && !new RegExp(`\\b${escapeRegExp(procName)}\\s*\\(`, "i").test(updated)) {
+    initLinesToInsert.push(`  ${procName}();`);
+  }
+  if (initLinesToInsert.length > 0) {
+    if (/\bLOOP\b/i.test(updated)) {
+      updated = updated.replace(
+        /(\bLOOP\b)/i,
+        `${initLinesToInsert.join("\n")}
+
+  $1`
+      );
+    } else if (/\bBEGIN\b/i.test(updated)) {
+      updated = updated.replace(
+        /(\bBEGIN\b)/i,
+        `$1
+${initLinesToInsert.join("\n")}`
+      );
+    }
+  }
+  if (bp.loopBlock.trim()) {
+    const loopLines = bp.loopBlock.split("\n").map((l) => `    ${l.trimEnd()}`).join("\n");
+    const firstFrameIdx = updated.search(/\bFRAME\s*;/i);
+    if (firstFrameIdx >= 0) {
+      updated = updated.slice(0, firstFrameIdx) + loopLines + "\n    " + updated.slice(firstFrameIdx);
+    }
+  }
+  if (bp.processesBlock.trim() && procName) {
+    if (!new RegExp(`\\bPROCESS\\s+${escapeRegExp(procName)}\\b`, "i").test(updated)) {
+      updated = `${updated}
+
+${bp.processesBlock.trim()}`;
+    }
+  }
+  return updated;
+}
+function collectUsedAudioFunctions(code) {
+  const candidates = [
+    "play_music_loop",
+    "stop_music_loop",
+    "is_music_loop_playing",
+    "sfx_synth"
+  ];
+  return candidates.filter((fn) => new RegExp(`\\b${fn}\\s*\\(`, "i").test(code));
+}
+function validateAndCleanDivAudioCode(code) {
+  let fixed = repairDivAudioCalls(code).code;
+  const syntaxDiags = validateDivSyntax(fixed);
+  if (syntaxDiags.length > 0) {
+    const repaired = repairDivCode(fixed);
+    if (repaired.remainingDiagnostics.length <= syntaxDiags.length) {
+      fixed = repaired.fixedCode;
+    }
+  }
+  const finalSyntax = validateDivSyntax(fixed);
+  const finalAudio = validateDivAudioCalls(fixed);
+  return {
+    code: fixed,
+    diagnostics: [...finalSyntax, ...finalAudio]
+  };
+}
+function generate_audio_sequence(type = "music", complexity = "medium", options) {
+  const normType = normalizeAudioSequenceType(type);
+  const normComplexity = normalizeAudioSequenceComplexity(complexity);
+  const bp = buildBlueprint(normType, normComplexity, options);
+  const rawSnippet = buildSnippetFromBlueprint(bp);
+  const rawProgram = buildStandaloneProgramFromBlueprint(bp);
+  const cleanedSnippet = repairDivAudioCalls(rawSnippet).code;
+  const validatedProgram = validateAndCleanDivAudioCode(rawProgram);
+  const bridge = getDivEditorBridge();
+  const effectiveCurrentCode = options?.currentCode !== void 0 ? options.currentCode : bridge?.getCurrentCode() || "";
+  const isBlankOrMinimalEditor = !effectiveCurrentCode.trim() || !/\bPROGRAM\s+/i.test(effectiveCurrentCode) || /\bPROGRAM\s+(?:MiPrograma|mi_programa)\b/i.test(effectiveCurrentCode) && effectiveCurrentCode.trim().length < 220 && !/\bPROCESS\s+/i.test(effectiveCurrentCode);
+  const rawMerged = isBlankOrMinimalEditor ? validatedProgram.code : mergeAudioBlueprintIntoProgram(effectiveCurrentCode, bp);
+  const validatedMerged = validateAndCleanDivAudioCode(rawMerged);
+  const shouldInject = options?.inject !== false;
+  let injected = false;
+  let injectionMode = "none";
+  if (shouldInject) {
+    const applyFullFn = options?.onApplyFullCode || bridge?.applyFullCode;
+    const insertFn = options?.onInsertCode || bridge?.insertCode;
+    if (applyFullFn && validatedMerged.diagnostics.length === 0) {
+      applyFullFn(validatedMerged.code);
+      injected = true;
+      injectionMode = isBlankOrMinimalEditor ? "full_program" : "merged";
+    } else if (insertFn) {
+      insertFn(cleanedSnippet);
+      injected = true;
+      injectionMode = "snippet_inserted";
+    }
+  }
+  const finalDiagSource = injectionMode === "merged" ? validatedMerged : validatedProgram;
+  const result = {
+    ok: finalDiagSource.diagnostics.length === 0,
+    type: normType,
+    complexity: normComplexity,
+    title: bp.title,
+    summary: bp.summary,
+    snippet: cleanedSnippet,
+    programCode: validatedProgram.code,
+    mergedCode: validatedMerged.code,
+    injected,
+    injectionMode,
+    functionsUsed: collectUsedAudioFunctions(validatedProgram.code),
+    soundEngineConstraints: {
+      freqRangeHz: [
+        SOUND_ENGINE_CAPABILITIES.freqMinHz,
+        SOUND_ENGINE_CAPABILITIES.freqMaxHz
+      ],
+      durationRangeSec: [
+        SOUND_ENGINE_CAPABILITIES.durationMinSec,
+        SOUND_ENGINE_CAPABILITIES.durationMaxSec
+      ],
+      waveforms: SOUND_ENGINE_CAPABILITIES.waveforms,
+      volumeRange: [
+        SOUND_ENGINE_CAPABILITIES.volumeMin,
+        SOUND_ENGINE_CAPABILITIES.volumeMax
+      ],
+      playbackRateRange: [
+        SOUND_ENGINE_CAPABILITIES.playbackRateMin,
+        SOUND_ENGINE_CAPABILITIES.playbackRateMax
+      ]
+    },
+    diagnostics: finalDiagSource.diagnostics
+  };
+  if (injected && typeof window !== "undefined" && typeof CustomEvent !== "undefined") {
+    try {
+      window.dispatchEvent(
+        new CustomEvent("wxdiv_audio_sequence_generated", { detail: result })
+      );
+    } catch {
+    }
+  }
+  return result;
+}
+
+// src/engine/graphics.ts
+var DEFAULT_PALETTE = [
+  "#00000000",
+  // 0: Transparent
+  "#000000",
+  // 1: Black
+  "#ffffff",
+  // 2: White
+  "#e11d48",
+  // 3: Red
+  "#f97316",
+  // 4: Orange
+  "#eab308",
+  // 5: Yellow
+  "#22c55e",
+  // 6: Green
+  "#06b6d4",
+  // 7: Cyan
+  "#3b82f6",
+  // 8: Blue
+  "#8b5cf6",
+  // 9: Purple
+  "#ec4899",
+  // 10: Pink
+  "#78716c",
+  // 11: Gray
+  "#38bdf8",
+  // 12: Sky Blue
+  "#a855f7",
+  // 13: Neon Violet
+  "#10b981",
+  // 14: Emerald
+  "#64748b"
+  // 15: Slate
+];
+function createGraphicCanvas(graphic) {
+  const canvas = document.createElement("canvas");
+  canvas.width = graphic.width;
+  canvas.height = graphic.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return canvas;
+  ctx.clearRect(0, 0, graphic.width, graphic.height);
+  const palette = graphic.palette || DEFAULT_PALETTE;
+  for (let y = 0; y < graphic.height; y++) {
+    for (let x = 0; x < graphic.width; x++) {
+      const colorIndex = graphic.pixels[y]?.[x] ?? 0;
+      if (colorIndex !== 0) {
+        const color = palette[colorIndex] || "#ffffff";
+        ctx.fillStyle = color;
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+  return canvas;
+}
+function createPixelMatrix(w, h, pattern) {
+  const grid = [];
+  for (let y = 0; y < h; y++) {
+    const row = [];
+    for (let x = 0; x < w; x++) {
+      row.push(pattern(x, y));
+    }
+    grid.push(row);
+  }
+  return grid;
+}
+function getDefaultFPG() {
+  const fpg = [
+    // 1: Spaceship Player (Cyan/Blue starfighter)
+    {
+      id: 1,
+      name: "nave_player",
+      width: 20,
+      height: 20,
+      cx: 10,
+      cy: 10,
+      cpoints: [{ x: 10, y: 10, id: 0 }, { x: 10, y: 2, id: 1 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(20, 20, (x, y) => {
+        if (x === 10 && y >= 2 && y <= 5) return 7;
+        if (Math.abs(x - 10) <= 1 && y >= 6 && y <= 10) return 12;
+        if (Math.abs(x - 10) <= 2 && y >= 11 && y <= 16) return 8;
+        if (Math.abs(x - 10) <= y - 8 && y >= 9 && y <= 16) return 8;
+        if (Math.abs(x - 10) === y - 8 && y >= 9 && y <= 17) return 2;
+        if ((x === 8 || x === 12) && y === 17) return 4;
+        if ((x === 8 || x === 12) && y === 18) return 5;
+        return 0;
+      })
+    },
+    // 2: Laser Shot
+    {
+      id: 2,
+      name: "disparo_laser",
+      width: 8,
+      height: 14,
+      cx: 4,
+      cy: 7,
+      cpoints: [{ x: 4, y: 7, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(8, 14, (x, y) => {
+        if (x >= 3 && x <= 4 && y >= 1 && y <= 12) return 5;
+        if (x >= 2 && x <= 5 && y >= 2 && y <= 11) return 3;
+        return 0;
+      })
+    },
+    // 3: Alien Enemy 1 (Invader Classic)
+    {
+      id: 3,
+      name: "alien_rojo",
+      width: 18,
+      height: 14,
+      cx: 9,
+      cy: 7,
+      cpoints: [{ x: 9, y: 7, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(18, 14, (x, y) => {
+        if ((x === 5 || x === 12) && y === 1) return 3;
+        if ((x === 6 || x === 11) && y === 2) return 3;
+        if (x >= 4 && x <= 13 && y >= 3 && y <= 7) {
+          if ((x === 6 || x === 11) && (y === 4 || y === 5)) return 2;
+          return 3;
+        }
+        if (x >= 3 && x <= 14 && y >= 8 && y <= 10) {
+          if ((x === 8 || x === 9) && y === 9) return 0;
+          return 3;
+        }
+        if ((x === 4 || x === 7 || x === 10 || x === 13) && y === 11) return 4;
+        if ((x === 3 || x === 14) && y === 12) return 4;
+        return 0;
+      })
+    },
+    // 4: Alien Enemy 2 (Purple Saucer)
+    {
+      id: 4,
+      name: "alien_purpura",
+      width: 20,
+      height: 14,
+      cx: 10,
+      cy: 7,
+      cpoints: [{ x: 10, y: 7, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(20, 14, (x, y) => {
+        if (x >= 8 && x <= 11 && y >= 2 && y <= 4) return 7;
+        if (x >= 4 && x <= 15 && y >= 5 && y <= 8) return 9;
+        if (x >= 2 && x <= 17 && y >= 7 && y <= 9) return 13;
+        if ((x === 4 || x === 7 || x === 10 || x === 13 || x === 16) && y === 8) return 5;
+        if ((x === 7 || x === 12) && y >= 10 && y <= 12) return 10;
+        return 0;
+      })
+    },
+    // 5: Explosion Frame A
+    {
+      id: 5,
+      name: "explosion_1",
+      width: 16,
+      height: 16,
+      cx: 8,
+      cy: 8,
+      cpoints: [{ x: 8, y: 8, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(16, 16, (x, y) => {
+        const d = Math.hypot(x - 8, y - 8);
+        if (d <= 3) return 2;
+        if (d <= 5) return 5;
+        if (d <= 7) return 4;
+        return 0;
+      })
+    },
+    // 6: Explosion Frame B
+    {
+      id: 6,
+      name: "explosion_2",
+      width: 22,
+      height: 22,
+      cx: 11,
+      cy: 11,
+      cpoints: [{ x: 11, y: 11, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(22, 22, (x, y) => {
+        const d = Math.hypot(x - 11, y - 11);
+        if (d <= 4) return 5;
+        if (d <= 8 && ((x + y) % 2 === 0 || d <= 6)) return 3;
+        if (d <= 10 && x * y % 5 === 0) return 4;
+        return 0;
+      })
+    },
+    // 7: Asteroid / Rock
+    {
+      id: 7,
+      name: "asteroide",
+      width: 22,
+      height: 22,
+      cx: 11,
+      cy: 11,
+      cpoints: [{ x: 11, y: 11, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(22, 22, (x, y) => {
+        const d = Math.hypot(x - 11, y - 11);
+        const noise = Math.sin(x * 1.5) * Math.cos(y * 1.5) * 2;
+        if (d + noise <= 8) {
+          if (x === 8 && y === 9 || x === 14 && y === 13 || x === 10 && y === 15) return 1;
+          if (x < 9 && y < 9) return 15;
+          return 11;
+        }
+        return 0;
+      })
+    },
+    // 8: Coin / Collectible Gold
+    {
+      id: 8,
+      name: "moneda_oro",
+      width: 14,
+      height: 14,
+      cx: 7,
+      cy: 7,
+      cpoints: [{ x: 7, y: 7, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(14, 14, (x, y) => {
+        const d = Math.hypot(x - 7, y - 7);
+        if (d <= 5) {
+          if (d <= 2) return 2;
+          if (x >= 6 && x <= 8 && y >= 5 && y <= 9) return 4;
+          return 5;
+        }
+        if (d <= 6) return 4;
+        return 0;
+      })
+    },
+    // 9: Platform / Brick Tile
+    {
+      id: 9,
+      name: "bloque_plataforma",
+      width: 24,
+      height: 16,
+      cx: 12,
+      cy: 8,
+      cpoints: [{ x: 12, y: 8, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(24, 16, (x, y) => {
+        if (y === 0 || y === 1) return 6;
+        if (y === 15 || x === 0 || x === 23) return 1;
+        if (y === 8 && x % 8 === 0) return 1;
+        return (x + y) % 3 === 0 ? 11 : 15;
+      })
+    },
+    // 10: Knight / Hero Sprite
+    {
+      id: 10,
+      name: "caballero_heroe",
+      width: 18,
+      height: 22,
+      cx: 9,
+      cy: 11,
+      cpoints: [{ x: 9, y: 11, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(18, 22, (x, y) => {
+        if (x >= 8 && x <= 10 && y >= 1 && y <= 3) return 3;
+        if (x >= 7 && x <= 11 && y >= 4 && y <= 7) {
+          if (y === 6 && (x === 8 || x === 10)) return 7;
+          return 15;
+        }
+        if (x >= 6 && x <= 12 && y >= 8 && y <= 15) return 8;
+        if (x === 14 && y >= 7 && y <= 16) return 2;
+        if (x === 14 && y === 17) return 5;
+        if ((x === 7 || x === 11) && y >= 16 && y <= 20) return 15;
+        if (x >= 6 && x <= 7 && y === 21 || x >= 11 && x <= 12 && y === 21) return 4;
+        return 0;
+      })
+    },
+    // 11: Cyber Ball
+    {
+      id: 11,
+      name: "pelota_cyber",
+      width: 12,
+      height: 12,
+      cx: 6,
+      cy: 6,
+      cpoints: [{ x: 6, y: 6, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(12, 12, (x, y) => {
+        const d = Math.hypot(x - 6, y - 6);
+        if (d <= 3) return 2;
+        if (d <= 5) return 7;
+        return 0;
+      })
+    },
+    // 12: Paddle Cyber
+    {
+      id: 12,
+      name: "raqueta_cyber",
+      width: 12,
+      height: 48,
+      cx: 6,
+      cy: 24,
+      cpoints: [{ x: 6, y: 24, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(12, 48, (x, y) => {
+        if (x >= 2 && x <= 9 && y >= 2 && y <= 45) {
+          if (x >= 4 && x <= 7) return 7;
+          return 8;
+        }
+        return 0;
+      })
+    },
+    // ==========================================
+    // 3D MODE 7 & MODE 8 GRAPHICS
+    // ==========================================
+    // 20: Mode 7 Kart Jugador (Rear perspective kart)
+    {
+      id: 20,
+      name: "kart_jugador",
+      width: 24,
+      height: 20,
+      cx: 12,
+      cy: 16,
+      cpoints: [{ x: 12, y: 16, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(24, 20, (x, y) => {
+        if (x >= 10 && x <= 13 && y >= 2 && y <= 5) return 5;
+        if (x >= 10 && x <= 13 && y === 4) return 1;
+        if (x >= 4 && x <= 19 && y >= 6 && y <= 7) return 3;
+        if ((x === 6 || x === 17) && y >= 8 && y <= 9) return 11;
+        if (x >= 6 && x <= 17 && y >= 8 && y <= 15) return 3;
+        if (x >= 8 && x <= 15 && y >= 9 && y <= 12) return 2;
+        if ((x === 8 || x === 15) && y >= 14 && y <= 16) return 11;
+        if ((x === 8 || x === 15) && y === 17) return 4;
+        if ((x >= 2 && x <= 5 || x >= 18 && x <= 21) && y >= 10 && y <= 18) {
+          return y === 10 || y === 18 || x === 2 || x === 21 ? 1 : 15;
+        }
+        return 0;
+      })
+    },
+    // 21: Mode 7 Kart Rival
+    {
+      id: 21,
+      name: "kart_rival",
+      width: 24,
+      height: 20,
+      cx: 12,
+      cy: 16,
+      cpoints: [{ x: 12, y: 16, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(24, 20, (x, y) => {
+        if (x >= 10 && x <= 13 && y >= 2 && y <= 5) return 7;
+        if (x >= 10 && x <= 13 && y === 4) return 1;
+        if (x >= 4 && x <= 19 && y >= 6 && y <= 7) return 9;
+        if ((x === 6 || x === 17) && y >= 8 && y <= 9) return 11;
+        if (x >= 6 && x <= 17 && y >= 8 && y <= 15) return 9;
+        if (x >= 8 && x <= 15 && y >= 9 && y <= 12) return 13;
+        if ((x === 8 || x === 15) && y >= 14 && y <= 16) return 11;
+        if ((x >= 2 && x <= 5 || x >= 18 && x <= 21) && y >= 10 && y <= 18) {
+          return y === 10 || y === 18 || x === 2 || x === 21 ? 1 : 15;
+        }
+        return 0;
+      })
+    },
+    // 22: Mode 7 3D Tree Billboard
+    {
+      id: 22,
+      name: "arbol_3d",
+      width: 24,
+      height: 32,
+      cx: 12,
+      cy: 30,
+      cpoints: [{ x: 12, y: 30, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(24, 32, (x, y) => {
+        if (x >= 10 && x <= 13 && y >= 22 && y <= 31) return 11;
+        const dTop = Math.hypot(x - 12, y - 8);
+        if (dTop <= 6) return 10;
+        const dMid = Math.hypot(x - 12, y - 14);
+        if (dMid <= 9) return 6;
+        const dBot = Math.hypot(x - 12, y - 20);
+        if (dBot <= 11) return 14;
+        return 0;
+      })
+    },
+    // 23: Mode 7 Oil Slick Obstacle
+    {
+      id: 23,
+      name: "mancha_aceite",
+      width: 22,
+      height: 14,
+      cx: 11,
+      cy: 7,
+      cpoints: [{ x: 11, y: 7, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(22, 14, (x, y) => {
+        const dx = (x - 11) / 10;
+        const dy = (y - 7) / 6;
+        if (dx * dx + dy * dy <= 1) {
+          if (dx * dx + dy * dy <= 0.4) return 13;
+          return 1;
+        }
+        return 0;
+      })
+    },
+    // 24: 3D Coin
+    {
+      id: 24,
+      name: "moneda_3d",
+      width: 14,
+      height: 14,
+      cx: 7,
+      cy: 7,
+      cpoints: [{ x: 7, y: 7, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(14, 14, (x, y) => {
+        const d = Math.hypot(x - 7, y - 7);
+        if (d <= 6) {
+          if (d <= 3) return 2;
+          if (x >= 6 && x <= 8) return 5;
+          return 4;
+        }
+        return 0;
+      })
+    },
+    // 25: Mode 8 Wall Texture - Red Brick
+    {
+      id: 25,
+      name: "pared_ladrillo",
+      width: 32,
+      height: 32,
+      cx: 16,
+      cy: 16,
+      cpoints: [{ x: 16, y: 16, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(32, 32, (x, y) => {
+        const row = Math.floor(y / 8);
+        const inRow = y % 8;
+        if (inRow === 0) return 11;
+        const offset = row % 2 === 0 ? 0 : 8;
+        if ((x + offset) % 16 === 0) return 11;
+        return (x + y * 3) % 7 === 0 ? 4 : 3;
+      })
+    },
+    // 26: Mode 8 Wall Texture - Mossy Dungeon Stone
+    {
+      id: 26,
+      name: "pared_musgo",
+      width: 32,
+      height: 32,
+      cx: 16,
+      cy: 16,
+      cpoints: [{ x: 16, y: 16, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(32, 32, (x, y) => {
+        const blockX = x % 16;
+        const blockY = y % 16;
+        if (blockX === 0 || blockY === 0) return 1;
+        if (y > 22 && (x * 7 + y) % 3 === 0) return 6;
+        return (x + y) % 5 === 0 ? 15 : 11;
+      })
+    },
+    // 27: Mode 8 3D Dungeon Monster (Demon/Slime)
+    {
+      id: 27,
+      name: "monstruo_3d",
+      width: 24,
+      height: 28,
+      cx: 12,
+      cy: 26,
+      cpoints: [{ x: 12, y: 26, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(24, 28, (x, y) => {
+        if ((x === 6 || x === 17) && y >= 2 && y <= 6) return 4;
+        const d = Math.hypot((x - 12) * 0.9, y - 14);
+        if (d <= 9) {
+          if ((x === 9 || x === 14) && y >= 10 && y <= 12) return 3;
+          if (x >= 8 && x <= 15 && y === 17 && x % 2 === 0) return 2;
+          return d < 5 ? 14 : 6;
+        }
+        if ((x <= 4 || x >= 19) && y >= 18 && y <= 22) return 4;
+        return 0;
+      })
+    },
+    // 28: Mode 8 3D Wall Torch
+    {
+      id: 28,
+      name: "antorcha_3d",
+      width: 14,
+      height: 24,
+      cx: 7,
+      cy: 22,
+      cpoints: [{ x: 7, y: 22, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(14, 24, (x, y) => {
+        if (x >= 6 && x <= 7 && y >= 12 && y <= 23) return 1;
+        if (x >= 5 && x <= 8 && y >= 9 && y <= 11) return 11;
+        const dFlame = Math.hypot(x - 7, y - 5);
+        if (dFlame <= 4) {
+          if (dFlame <= 1.5) return 2;
+          if (dFlame <= 2.8) return 5;
+          return 4;
+        }
+        return 0;
+      })
+    },
+    // 29: Mode 8 3D Barrel
+    {
+      id: 29,
+      name: "barril_3d",
+      width: 18,
+      height: 24,
+      cx: 9,
+      cy: 22,
+      cpoints: [{ x: 9, y: 22, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(18, 24, (x, y) => {
+        if (x >= 3 && x <= 14 && y >= 4 && y <= 22) {
+          if (y === 6 || y === 12 || y === 18) return 15;
+          if (x === 6 || x === 11) return 1;
+          return 4;
+        }
+        return 0;
+      })
+    },
+    // 30: Mode 8 First-Person Weapon HUD
+    {
+      id: 30,
+      name: "arma_hud",
+      width: 48,
+      height: 48,
+      cx: 24,
+      cy: 48,
+      cpoints: [{ x: 24, y: 48, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(48, 48, (x, y) => {
+        if (x >= 18 && x <= 30 && y >= 18 && y <= 47) {
+          if (x >= 22 && x <= 26 && y >= 18 && y <= 24) return 7;
+          if (x >= 20 && x <= 28 && y >= 25 && y <= 34) return 15;
+          if (x >= 18 && x <= 30 && y >= 35 && y <= 47) return 1;
+        }
+        return 0;
+      })
+    },
+    // 31: Mode 8 Sliding Metal Tech Door (Doom style)
+    {
+      id: 31,
+      name: "puerta_metal",
+      width: 32,
+      height: 32,
+      cx: 16,
+      cy: 16,
+      cpoints: [{ x: 16, y: 16, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(32, 32, (x, y) => {
+        if (x === 0 || x === 31 || y === 0 || y === 31) return 1;
+        if (x <= 2 || x >= 29) return 15;
+        if (y >= 1 && y <= 5) {
+          return (x + y) % 6 < 3 ? 5 : 1;
+        }
+        if (y >= 26 && y <= 30) {
+          return (x - y + 32) % 6 < 3 ? 5 : 1;
+        }
+        if (x === 15 || x === 16) return 1;
+        if (x >= 13 && x <= 18 && y >= 13 && y <= 18) {
+          if (x >= 14 && x <= 17 && y >= 14 && y <= 17) return 7;
+          return 1;
+        }
+        if (y === 10 || y === 21) return 1;
+        return (x * 3 + y) % 7 === 0 ? 11 : 15;
+      })
+    },
+    // 32: Mode 8 Tech Wall with Wall Switch / Device (Doom switch)
+    {
+      id: 32,
+      name: "pared_switch",
+      width: 32,
+      height: 32,
+      cx: 16,
+      cy: 16,
+      cpoints: [{ x: 16, y: 16, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(32, 32, (x, y) => {
+        if (x === 0 || x === 31 || y === 0 || y === 31) return 1;
+        if (x >= 9 && x <= 22 && y >= 8 && y <= 23) {
+          if (x === 9 || x === 22 || y === 8 || y === 23) return 1;
+          if (x >= 13 && x <= 18 && y >= 11 && y <= 17) {
+            return 6;
+          }
+          if (y === 20 && (x === 12 || x === 15 || x === 19)) return 3;
+          return 15;
+        }
+        if ((x === 4 || x === 27) && (y === 4 || y === 27)) return 2;
+        return (x + y) % 4 === 0 ? 15 : 11;
+      })
+    },
+    // 33: Mode 8 Cyber Tech Wall (Doom UAC style)
+    {
+      id: 33,
+      name: "pared_ciber",
+      width: 32,
+      height: 32,
+      cx: 16,
+      cy: 16,
+      cpoints: [{ x: 16, y: 16, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(32, 32, (x, y) => {
+        if (x === 0 || x === 31 || y === 0 || y === 31) return 1;
+        if (y >= 14 && y <= 17) {
+          if (y === 15 || y === 16) return 7;
+          return 8;
+        }
+        if (x >= 6 && x <= 8 || x >= 23 && x <= 25) {
+          return 11;
+        }
+        return (x * 5 + y * 7) % 11 === 0 ? 15 : 1;
+      })
+    },
+    // 34: 3D Keycard / Llave de Acceso
+    {
+      id: 34,
+      name: "llave_3d",
+      width: 16,
+      height: 20,
+      cx: 8,
+      cy: 18,
+      cpoints: [{ x: 8, y: 18, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(16, 20, (x, y) => {
+        if (x >= 4 && x <= 11 && y >= 3 && y <= 17) {
+          if (x === 4 || x === 11 || y === 3 || y === 17) return 2;
+          if (x >= 6 && x <= 9 && y >= 6 && y <= 9) return 5;
+          if (y >= 12 && y <= 14) return 7;
+          return 8;
+        }
+        return 0;
+      })
+    },
+    // 35: 3D Medikit / Botiquín de Salud
+    {
+      id: 35,
+      name: "botiquin_3d",
+      width: 20,
+      height: 20,
+      cx: 10,
+      cy: 18,
+      cpoints: [{ x: 10, y: 18, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(20, 20, (x, y) => {
+        if (x >= 3 && x <= 16 && y >= 5 && y <= 18) {
+          if (x === 3 || x === 16 || y === 5 || y === 18) return 15;
+          if (x >= 8 && x <= 11 && y >= 8 && y <= 15 || x >= 6 && x <= 13 && y >= 10 && y <= 13) {
+            return 3;
+          }
+          return 2;
+        }
+        if (x >= 7 && x <= 12 && y >= 2 && y <= 4) return 1;
+        return 0;
+      })
+    },
+    // 36: 3D Ammo Box / Caja de Munición
+    {
+      id: 36,
+      name: "municion_3d",
+      width: 18,
+      height: 18,
+      cx: 9,
+      cy: 16,
+      cpoints: [{ x: 9, y: 16, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(18, 18, (x, y) => {
+        if (x >= 2 && x <= 15 && y >= 4 && y <= 16) {
+          if (x === 2 || x === 15 || y === 4 || y === 16) return 1;
+          if (y >= 7 && y <= 12 && (x === 5 || x === 8 || x === 11)) return 5;
+          return 6;
+        }
+        return 0;
+      })
+    },
+    // 37: 3D Floor Sensor / Placa de Presión
+    {
+      id: 37,
+      name: "sensor_piso",
+      width: 24,
+      height: 16,
+      cx: 12,
+      cy: 14,
+      cpoints: [{ x: 12, y: 14, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(24, 16, (x, y) => {
+        if (x >= 2 && x <= 21 && y >= 6 && y <= 14) {
+          if (x === 2 || x === 21 || y === 6 || y === 14) return 11;
+          if (x >= 5 && x <= 18 && y >= 8 && y <= 12) return 7;
+          return 15;
+        }
+        return 0;
+      })
+    },
+    // 38: Mode 8 Iron Dungeon Portcullis Door
+    {
+      id: 38,
+      name: "puerta_hierro",
+      width: 32,
+      height: 32,
+      cx: 16,
+      cy: 16,
+      cpoints: [{ x: 16, y: 16, id: 0 }],
+      palette: DEFAULT_PALETTE,
+      pixels: createPixelMatrix(32, 32, (x, y) => {
+        if (x === 0 || x === 31 || y === 0 || y === 31) return 1;
+        if (x % 5 === 0) return 11;
+        if (y === 8 || y === 16 || y === 24) return 15;
+        return 1;
+      })
+    },
+    // 39: Mode 8 Dark Obsidian Wall (Volcanic basalt with glowing magma fissures)
+    {
+      id: 39,
+      name: "pared_obsidiana",
+      width: 32,
+      height: 32,
+      cx: 16,
+      cy: 16,
+      cpoints: [{ x: 16, y: 16, id: 0 }],
+      palette: [
+        "#00000000",
+        "#050508",
+        "#12131a",
+        "#222430",
+        "#3a1515",
+        "#681212",
+        "#9e1b1b",
+        "#dc2626",
+        "#f97316",
+        "#facc15",
+        "#181a24",
+        "#0a0a0f",
+        "#450a0a",
+        "#7f1d1d",
+        "#2d3142",
+        "#11131c"
+      ],
+      pixels: createPixelMatrix(32, 32, (x, y) => {
+        const bx = x % 16;
+        const by = y % 16;
+        if (bx === 0 || by === 0) return 1;
+        const vein1 = Math.abs(y - Math.floor(Math.sin(x * 0.4) * 3 + x * 0.8)) <= 1;
+        const vein2 = Math.abs(31 - y - Math.floor(Math.cos(x * 0.3) * 2 + (x * 0.5 + 4))) <= 1;
+        if (vein1 || vein2) {
+          const core = (x + y) % 3 === 0;
+          return core ? 9 : 7;
+        }
+        const facet = (x * 3 + y * 7) % 11;
+        if (facet < 2) return 3;
+        if (facet < 5) return 2;
+        return 11;
+      })
+    },
+    // 40: Mode 8 Catacomb Wall of Skulls (Gothic crypt with human bones)
+    {
+      id: 40,
+      name: "pared_calaveras",
+      width: 32,
+      height: 32,
+      cx: 16,
+      cy: 16,
+      cpoints: [{ x: 16, y: 16, id: 0 }],
+      palette: [
+        "#00000000",
+        "#080706",
+        "#f8fafc",
+        "#e2e8f0",
+        "#cbd5e1",
+        "#94a3b8",
+        "#64748b",
+        "#475569",
+        "#334155",
+        "#1e293b",
+        "#7f1d1d",
+        "#991b1b",
+        "#1c1917",
+        "#292524",
+        "#44403c",
+        "#0f0e0d"
+      ],
+      pixels: createPixelMatrix(32, 32, (x, y) => {
+        const sx = x % 16;
+        const sy = y % 16;
+        const cx = 8;
+        const cy = 7;
+        const d = Math.hypot(sx - cx, (sy - cy) * 1.15);
+        if (d <= 5.8) {
+          if ((sx === 6 || sx === 10) && sy >= 6 && sy <= 7) return 1;
+          if (sx === 8 && sy === 9) return 1;
+          if (sy >= 11 && sy <= 13 && sx >= 6 && sx <= 10) {
+            if (sy === 12 && (sx === 6 || sx === 8 || sx === 10)) return 1;
+            return 3;
+          }
+          if (d <= 3.5 && sy < cy) return 2;
+          return 4;
+        }
+        return (sx + sy) % 5 === 0 ? 10 : 12;
+      })
+    },
+    // 41: Mode 8 Corroded Gothic Iron Wall (Black iron with rust stains & rivets)
+    {
+      id: 41,
+      name: "pared_hierro_oxido",
+      width: 32,
+      height: 32,
+      cx: 16,
+      cy: 16,
+      cpoints: [{ x: 16, y: 16, id: 0 }],
+      palette: [
+        "#00000000",
+        "#09090b",
+        "#18181b",
+        "#27272a",
+        "#3f3f46",
+        "#52525b",
+        "#71717a",
+        "#a1a1aa",
+        "#451a03",
+        "#78350f",
+        "#9a3412",
+        "#c2410c",
+        "#ea580c",
+        "#7f1d1d",
+        "#0f0f11",
+        "#141417"
+      ],
+      pixels: createPixelMatrix(32, 32, (x, y) => {
+        if (x === 0 || x === 31 || y === 0 || y === 31) return 1;
+        if (x === 15 || x === 16 || y === 15 || y === 16) return 1;
+        const isRivet = (x === 4 || x === 12 || x === 20 || x === 28) && (y === 4 || y === 12 || y === 20 || y === 28);
+        if (isRivet) return 7;
+        if ((x === 6 || x === 7 || x === 22 || x === 23) && y > 10) {
+          return (x + y) % 3 === 0 ? 11 : 9;
+        }
+        return (x * 7 + y * 13) % 17 < 5 ? 4 : 2;
+      })
+    },
+    // 42: Mode 8 Runic Blood Basalt (Dark monolithic stone with glowing occult runes)
+    {
+      id: 42,
+      name: "pared_basalto_runas",
+      width: 32,
+      height: 32,
+      cx: 16,
+      cy: 16,
+      cpoints: [{ x: 16, y: 16, id: 0 }],
+      palette: [
+        "#00000000",
+        "#030305",
+        "#0b0b10",
+        "#14141d",
+        "#1f1f2e",
+        "#2e2e42",
+        "#3b0764",
+        "#581c87",
+        "#7e22ce",
+        "#a855f7",
+        "#c084fc",
+        "#e9d5ff",
+        "#450a0a",
+        "#7f1d1d",
+        "#991b1b",
+        "#101017"
+      ],
+      pixels: createPixelMatrix(32, 32, (x, y) => {
+        if (x === 0 || x === 31 || y === 0 || y === 31) return 1;
+        const inRuneCircle = Math.abs(Math.hypot(x - 16, y - 16) - 9) <= 0.8;
+        const inCrossX = Math.abs(x - 16) <= 1 && y >= 8 && y <= 24;
+        const inCrossY = Math.abs(y - 16) <= 1 && x >= 8 && x <= 24;
+        const inDiag1 = Math.abs(x - 16 - (y - 16)) <= 1 && Math.hypot(x - 16, y - 16) < 8;
+        if (inRuneCircle || inCrossX || inCrossY || inDiag1) {
+          const isCore = x === 16 || y === 16;
+          return isCore ? 11 : 9;
+        }
+        if (y > 22 && (x * 5 + y) % 4 === 0) return 14;
+        return (x * 3 + y * 5) % 11 < 3 ? 4 : 2;
+      })
+    },
+    // 43: Mode 8 Gothic Cathedral Stained Glass (Backlit demonic winged entity)
+    {
+      id: 43,
+      name: "pared_vitral_gotico",
+      width: 32,
+      height: 32,
+      cx: 16,
+      cy: 16,
+      cpoints: [{ x: 16, y: 16, id: 0 }],
+      palette: [
+        "#00000000",
+        "#09090b",
+        "#1e1b4b",
+        "#312e81",
+        "#4338ca",
+        "#6366f1",
+        "#450a0a",
+        "#7f1d1d",
+        "#991b1b",
+        "#dc2626",
+        "#ef4444",
+        "#fbbf24",
+        "#064e3b",
+        "#047857",
+        "#10b981",
+        "#1e293b"
+      ],
+      pixels: createPixelMatrix(32, 32, (x, y) => {
+        const archTop = Math.abs(x - 16) * 1.4;
+        if (y < archTop || x === 0 || x === 31 || y === 31) return 1;
+        if (x === 8 || x === 16 || x === 24 || y === 12 || y === 22) return 1;
+        if (y >= 10 && y <= 24 && Math.abs(x - 16) <= 10) {
+          if (Math.abs(x - 16) <= 2 && y >= 12 && y <= 20) return 1;
+          return (x + y) % 2 === 0 ? 9 : 8;
+        }
+        return (x * 2 + y) % 3 === 0 ? 4 : 3;
+      })
+    },
+    // 44: Mode 8 Dark Flagstone Floor (Heavy black granite slabs)
+    {
+      id: 44,
+      name: "piso_losas_negras",
+      width: 32,
+      height: 32,
+      cx: 16,
+      cy: 16,
+      cpoints: [{ x: 16, y: 16, id: 0 }],
+      palette: [
+        "#00000000",
+        "#050608",
+        "#0f1117",
+        "#181b24",
+        "#232733",
+        "#303545",
+        "#3e4457",
+        "#50586f",
+        "#1c1917",
+        "#292524",
+        "#44403c",
+        "#57534e",
+        "#450a0a",
+        "#7f1d1d",
+        "#0c0d12",
+        "#13151d"
+      ],
+      pixels: createPixelMatrix(32, 32, (x, y) => {
+        const row = Math.floor(y / 16);
+        if (y % 16 === 0) return 1;
+        const offset = row === 0 ? 0 : 16;
+        if ((x + offset) % 32 === 0) return 1;
+        if (Math.abs(y - (x * 0.4 + 6)) <= 0.6 && x > 8 && x < 24) return 1;
+        return (x * 5 + y * 7) % 9 < 3 ? 4 : 2;
+      })
+    },
+    // 45: Mode 8 Dungeon Timber Vault Ceiling (Aged oak beams & cobwebs)
+    {
+      id: 45,
+      name: "techo_vigas_sombras",
+      width: 32,
+      height: 32,
+      cx: 16,
+      cy: 16,
+      cpoints: [{ x: 16, y: 16, id: 0 }],
+      palette: [
+        "#00000000",
+        "#030303",
+        "#0c0a09",
+        "#1c1917",
+        "#292524",
+        "#44403c",
+        "#57534e",
+        "#78716c",
+        "#1e293b",
+        "#334155",
+        "#475569",
+        "#64748b",
+        "#0f172a",
+        "#020617",
+        "#172554",
+        "#080b11"
+      ],
+      pixels: createPixelMatrix(32, 32, (x, y) => {
+        if (y === 0 || y === 1 || y === 16 || y === 17) return 1;
+        if (y >= 2 && y <= 6) return (x + y) % 4 === 0 ? 5 : 4;
+        if ((x === 4 || x === 28) && y >= 7 && y <= 15) return 8;
+        return 2;
+      })
+    },
+    // 46: Mode 8 Spiked Demon Portcullis Gate
+    {
+      id: 46,
+      name: "reja_demonios",
+      width: 32,
+      height: 32,
+      cx: 16,
+      cy: 16,
+      cpoints: [{ x: 16, y: 16, id: 0 }],
+      palette: [
+        "#00000000",
+        "#050507",
+        "#18181b",
+        "#27272a",
+        "#3f3f46",
+        "#52525b",
+        "#71717a",
+        "#a1a1aa",
+        "#e4e4e7",
+        "#7f1d1d",
+        "#991b1b",
+        "#dc2626",
+        "#450a0a",
+        "#141418",
+        "#0f0f12",
+        "#1e1e24"
+      ],
+      pixels: createPixelMatrix(32, 32, (x, y) => {
+        if (x === 0 || x === 31 || y === 0 || y === 31) return 1;
+        if (x % 6 === 0) {
+          if (y <= 4 && x % 6 === 0) return 7;
+          return 5;
+        }
+        if (y === 10 || y === 22) {
+          if (x % 3 === 0) return 8;
+          return 4;
+        }
+        return 1;
+      })
+    }
+  ];
+  fpg.forEach((g) => {
+    if (typeof document !== "undefined") {
+      g.canvas = createGraphicCanvas(g);
+      try {
+        g.dataUrl = g.canvas.toDataURL();
+      } catch (e) {
+      }
+    }
+  });
+  return fpg;
+}
+var DEFAULT_SPRITES = getDefaultFPG();
+
+// src/engine/assetLibrary.ts
+var TEXTURES_LS_KEY = "wxdiv_custom_textures_v1";
+var changeListeners = /* @__PURE__ */ new Set();
+var textureInvalidationListeners = /* @__PURE__ */ new Set();
+var textureCanvasCache = /* @__PURE__ */ new Map();
+var cachedTextures = null;
+function notifyAssetChanged() {
+  for (const cb of changeListeners) {
+    try {
+      cb();
+    } catch (err) {
+      console.error("[AssetLibrary] Error en listener:", err);
+    }
+  }
+}
+function notifyTextureInvalidated(texName) {
+  for (const cb of textureInvalidationListeners) {
+    try {
+      cb(texName);
+    } catch (err) {
+      console.error("[AssetLibrary] Error invalidando textura:", err);
+    }
+  }
+}
+function sanitizeTextureKey(raw) {
+  const clean = String(raw || "TEX_CUSTOM").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+  if (!clean) return `TEX_${Date.now().toString(36).toUpperCase()}`;
+  return /^[0-9]/.test(clean) ? `TEX_${clean}` : clean;
+}
+function hydrateTextureCanvas(asset) {
+  if (typeof document === "undefined" || !asset.dataUrl) return;
+  const img = new Image();
+  img.onload = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(32, asset.width || img.naturalWidth || 256);
+    canvas.height = Math.max(32, asset.height || img.naturalHeight || 256);
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      textureCanvasCache.set(asset.name.toUpperCase(), canvas);
+      notifyTextureInvalidated(asset.name.toUpperCase());
+      notifyAssetChanged();
+    }
+  };
+  img.src = asset.dataUrl;
+}
+function loadTexturesFromStorage() {
+  if (cachedTextures) return cachedTextures;
+  if (typeof window === "undefined" || !window.localStorage) {
+    cachedTextures = [];
+    return cachedTextures;
+  }
+  try {
+    const raw = localStorage.getItem(TEXTURES_LS_KEY);
+    if (!raw) {
+      cachedTextures = [];
+      return cachedTextures;
+    }
+    const parsed = JSON.parse(raw);
+    cachedTextures = Array.isArray(parsed) ? parsed.filter((t) => t && typeof t.name === "string" && typeof t.dataUrl === "string") : [];
+    cachedTextures.forEach(hydrateTextureCanvas);
+  } catch {
+    cachedTextures = [];
+  }
+  return cachedTextures;
+}
+function persistTexturesToStorage(textures) {
+  cachedTextures = textures;
+  if (typeof window === "undefined" || !window.localStorage) return;
+  try {
+    localStorage.setItem(TEXTURES_LS_KEY, JSON.stringify(textures));
+  } catch (err) {
+    console.warn("[AssetLibrary] No se pudieron guardar texturas en localStorage:", err);
+  }
+}
+function saveCustomTexture(assetInput) {
+  const canonicalName = sanitizeTextureKey(assetInput.name);
+  const list = [...loadTexturesFromStorage()];
+  const asset = {
+    id: canonicalName,
+    name: canonicalName,
+    displayName: (assetInput.displayName || canonicalName).trim(),
+    kind: assetInput.kind || "both",
+    category: "custom",
+    width: assetInput.width || 256,
+    height: assetInput.height || 256,
+    dataUrl: assetInput.dataUrl,
+    dominantColor: assetInput.dominantColor || "#64748b",
+    roughness: assetInput.roughness ?? 0.45,
+    metalness: assetInput.metalness ?? 0.08,
+    useStudBump: assetInput.useStudBump ?? false,
+    createdAt: Date.now()
+  };
+  if (assetInput.canvas) {
+    textureCanvasCache.set(canonicalName, assetInput.canvas);
+  } else {
+    hydrateTextureCanvas(asset);
+  }
+  const idx = list.findIndex((t) => t.name.toUpperCase() === canonicalName);
+  if (idx >= 0) {
+    list[idx] = asset;
+  } else {
+    list.unshift(asset);
+  }
+  persistTexturesToStorage(list);
+  notifyTextureInvalidated(canonicalName);
+  notifyAssetChanged();
+  return asset;
+}
+
+// src/engine/hierarchicalAssetStore.ts
+var TREE_STORAGE_KEY = "wxdiv_hierarchical_asset_tree_v1";
+var MAX_PERSISTED_TEXT_LEN = 8e4;
+var MAX_PERSISTED_DATAURL_LEN = 12e4;
+var DEFAULT_FOLDER_IDS = {
+  CODE: "folder_sys_code",
+  DOCS: "folder_sys_docs",
+  FPG: "folder_sys_fpg",
+  MODELS: "folder_sys_models",
+  TEXTURES: "folder_sys_textures",
+  AUDIO: "folder_sys_audio",
+  VIDEO: "folder_sys_video",
+  FONTS: "folder_sys_fonts",
+  MAPS: "folder_sys_maps",
+  HTML: "folder_sys_html"
+};
+var ephemeralMediaUrlMap = /* @__PURE__ */ new Map();
+function createInitialHierarchicalTree() {
+  const now = Date.now();
+  return {
+    version: 1,
+    nodes: [
+      {
+        id: DEFAULT_FOLDER_IDS.CODE,
+        kind: "folder",
+        name: "C\xF3digo y Escenas",
+        parentId: null,
+        expanded: true,
+        system: true,
+        createdAt: now,
+        updatedAt: now
+      },
+      {
+        id: DEFAULT_FOLDER_IDS.HTML,
+        kind: "folder",
+        name: "M\xF3dulos Web (.html)",
+        parentId: null,
+        expanded: true,
+        system: true,
+        createdAt: now,
+        updatedAt: now
+      },
+      {
+        id: DEFAULT_FOLDER_IDS.DOCS,
+        kind: "folder",
+        name: "Documentos (.md/.txt)",
+        parentId: null,
+        expanded: true,
+        system: true,
+        createdAt: now,
+        updatedAt: now
+      },
+      {
+        id: DEFAULT_FOLDER_IDS.FPG,
+        kind: "folder",
+        name: "Paquetes FPG y Sprites",
+        parentId: null,
+        expanded: false,
+        system: true,
+        createdAt: now,
+        updatedAt: now
+      },
+      {
+        id: DEFAULT_FOLDER_IDS.MODELS,
+        kind: "folder",
+        name: "Modelos 3D (.md2/.md3)",
+        parentId: null,
+        expanded: false,
+        system: true,
+        createdAt: now,
+        updatedAt: now
+      },
+      {
+        id: DEFAULT_FOLDER_IDS.TEXTURES,
+        kind: "folder",
+        name: "Im\xE1genes y Texturas",
+        parentId: null,
+        expanded: false,
+        system: true,
+        createdAt: now,
+        updatedAt: now
+      },
+      {
+        id: DEFAULT_FOLDER_IDS.AUDIO,
+        kind: "folder",
+        name: "Sonidos y Audio",
+        parentId: null,
+        expanded: false,
+        system: true,
+        createdAt: now,
+        updatedAt: now
+      },
+      {
+        id: DEFAULT_FOLDER_IDS.FONTS,
+        kind: "folder",
+        name: "Fuentes (.fnt/.ttf)",
+        parentId: null,
+        expanded: false,
+        system: true,
+        createdAt: now,
+        updatedAt: now
+      },
+      {
+        id: DEFAULT_FOLDER_IDS.MAPS,
+        kind: "folder",
+        name: "Mapas (.map)",
+        parentId: null,
+        expanded: false,
+        system: true,
+        createdAt: now,
+        updatedAt: now
+      },
+      {
+        id: DEFAULT_FOLDER_IDS.VIDEO,
+        kind: "folder",
+        name: "Clips de Video (.webm)",
+        parentId: null,
+        expanded: false,
+        system: true,
+        createdAt: now,
+        updatedAt: now
+      }
+    ]
+  };
+}
+function loadHierarchicalAssetTree() {
+  if (typeof window === "undefined" || !window.localStorage) {
+    return createInitialHierarchicalTree();
+  }
+  try {
+    const raw = localStorage.getItem(TREE_STORAGE_KEY);
+    if (!raw) {
+      return createInitialHierarchicalTree();
+    }
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.nodes)) {
+      return createInitialHierarchicalTree();
+    }
+    const validNodes = parsed.nodes.filter(
+      (n) => Boolean(n && typeof n.id === "string" && typeof n.name === "string" && (n.kind === "folder" || n.kind === "file"))
+    );
+    if (validNodes.length === 0) {
+      return createInitialHierarchicalTree();
+    }
+    const base = createInitialHierarchicalTree();
+    const existingIds = new Set(validNodes.map((n) => n.id));
+    for (const sysNode of base.nodes) {
+      if (!existingIds.has(sysNode.id)) {
+        validNodes.push(sysNode);
+      }
+    }
+    return { version: 1, nodes: validNodes };
+  } catch {
+    return createInitialHierarchicalTree();
+  }
+}
+function saveHierarchicalAssetTree(state) {
+  if (typeof window === "undefined" || !window.localStorage) return;
+  try {
+    const trimmedNodes = state.nodes.map((node) => {
+      if (node.kind !== "file") return node;
+      const copy = { ...node };
+      if (copy.textContent && copy.textContent.length > MAX_PERSISTED_TEXT_LEN) {
+        copy.textContent = copy.textContent.slice(0, MAX_PERSISTED_TEXT_LEN);
+      }
+      if (copy.previewDataUrl && copy.previewDataUrl.length > MAX_PERSISTED_DATAURL_LEN) {
+        delete copy.previewDataUrl;
+      }
+      if (copy.mediaDataUrl && copy.mediaDataUrl.length > MAX_PERSISTED_DATAURL_LEN) {
+        delete copy.mediaDataUrl;
+      }
+      return copy;
+    });
+    localStorage.setItem(
+      TREE_STORAGE_KEY,
+      JSON.stringify({ version: 1, nodes: trimmedNodes })
+    );
+  } catch {
+  }
+}
+function saveGeneratedMediaAssetToAssetTree(params) {
+  const state = loadHierarchicalAssetTree();
+  const slug = params.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 42) || "asset_hermes";
+  const fileName = `${slug}.${params.ext}`;
+  const now = Date.now();
+  const targetFolderId = params.ext === "map" ? DEFAULT_FOLDER_IDS.MAPS : params.ext === "wav" ? DEFAULT_FOLDER_IDS.AUDIO : params.ext === "webm" ? DEFAULT_FOLDER_IDS.VIDEO : DEFAULT_FOLDER_IDS.TEXTURES;
+  const assetKind = params.ext === "map" ? "map" : params.ext === "wav" ? "audio" : params.ext === "webm" ? "video" : "texture";
+  const existingIdx = state.nodes.findIndex(
+    (n) => n.kind === "file" && n.parentId === targetFolderId && n.name.toLowerCase() === fileName.toLowerCase()
+  );
+  const fileNode = {
+    id: existingIdx >= 0 ? state.nodes[existingIdx].id : `media_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    kind: "file",
+    name: fileName,
+    parentId: targetFolderId,
+    assetKind,
+    externalRef: params.externalRef,
+    sizeBytes: params.sizeBytes,
+    previewDataUrl: params.previewDataUrl,
+    mediaDataUrl: params.mediaDataUrl,
+    divSnippet: params.divSnippet || (params.ext === "map" ? `load_map("${fileName}");` : params.ext === "wav" ? `${slug}_snd = load_wav("${fileName}", 0);` : params.ext === "webm" ? `// Clip de video WebM: ${fileName}` : `// Recurso ${fileName}`),
+    createdAt: existingIdx >= 0 ? state.nodes[existingIdx].createdAt : now,
+    updatedAt: now
+  };
+  if (params.mediaDataUrl) {
+    ephemeralMediaUrlMap.set(fileNode.id, params.mediaDataUrl);
+  } else if (params.previewDataUrl) {
+    ephemeralMediaUrlMap.set(fileNode.id, params.previewDataUrl);
+  }
+  const nextNodes = state.nodes.map(
+    (n) => n.id === targetFolderId && n.kind === "folder" && !n.expanded ? { ...n, expanded: true } : n
+  );
+  if (existingIdx >= 0) {
+    nextNodes[existingIdx] = fileNode;
+  } else {
+    nextNodes.push(fileNode);
+  }
+  saveHierarchicalAssetTree({ ...state, nodes: nextNodes });
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("wxdiv_asset_tree_changed"));
+  }
+  return fileNode;
+}
+
+// src/engine/visualAssetGenerator.ts
+var activeVisualBridge = null;
+var THEME_PALETTES = {
+  space: {
+    bgDark: "#060b19",
+    bgMid: "#111c3a",
+    primary: "#38bdf8",
+    primaryDark: "#0284c7",
+    secondary: "#6366f1",
+    secondaryDark: "#3730a3",
+    accent: "#22d3ee",
+    glow: "#bae6fd",
+    metal: "#cbd5e1",
+    metalDark: "#475569",
+    outline: "#020617",
+    white: "#f8fafc",
+    danger: "#f43f5e",
+    dangerDark: "#be123c",
+    gold: "#facc15",
+    goldDark: "#ca8a04"
+  },
+  cyber: {
+    bgDark: "#090418",
+    bgMid: "#1b0b38",
+    primary: "#00f5d4",
+    primaryDark: "#009688",
+    secondary: "#f72585",
+    secondaryDark: "#9d174d",
+    accent: "#a855f7",
+    glow: "#72efdd",
+    metal: "#94a3b8",
+    metalDark: "#334155",
+    outline: "#05020d",
+    white: "#f5f3ff",
+    danger: "#ff2a85",
+    dangerDark: "#9f1239",
+    gold: "#fde047",
+    goldDark: "#d97706"
+  },
+  dungeon: {
+    bgDark: "#120c10",
+    bgMid: "#291d26",
+    primary: "#d97706",
+    primaryDark: "#78350f",
+    secondary: "#64748b",
+    secondaryDark: "#334155",
+    accent: "#f59e0b",
+    glow: "#fde68a",
+    metal: "#cbd5e1",
+    metalDark: "#475569",
+    outline: "#090608",
+    white: "#fef3c7",
+    danger: "#dc2626",
+    dangerDark: "#7f1d1d",
+    gold: "#fbbf24",
+    goldDark: "#b45309"
+  },
+  forest: {
+    bgDark: "#061910",
+    bgMid: "#0f3322",
+    primary: "#22c55e",
+    primaryDark: "#15803d",
+    secondary: "#84cc16",
+    secondaryDark: "#4d7c0f",
+    accent: "#34d399",
+    glow: "#bbf7d0",
+    metal: "#a8a29e",
+    metalDark: "#57534e",
+    outline: "#04100a",
+    white: "#f0fdf4",
+    danger: "#ef4444",
+    dangerDark: "#991b1b",
+    gold: "#fbbf24",
+    goldDark: "#b45309"
+  },
+  lava: {
+    bgDark: "#180604",
+    bgMid: "#3b1008",
+    primary: "#f97316",
+    primaryDark: "#9a3412",
+    secondary: "#ef4444",
+    secondaryDark: "#7f1d1d",
+    accent: "#fde047",
+    glow: "#fed7aa",
+    metal: "#57534e",
+    metalDark: "#292524",
+    outline: "#0c0201",
+    white: "#fff7ed",
+    danger: "#dc2626",
+    dangerDark: "#7f1d1d",
+    gold: "#facc15",
+    goldDark: "#ca8a04"
+  },
+  ocean: {
+    bgDark: "#031524",
+    bgMid: "#083358",
+    primary: "#06b6d4",
+    primaryDark: "#0e7490",
+    secondary: "#3b82f6",
+    secondaryDark: "#1d4ed8",
+    accent: "#5eead4",
+    glow: "#cffafe",
+    metal: "#cbd5e1",
+    metalDark: "#475569",
+    outline: "#020b14",
+    white: "#ecfeff",
+    danger: "#fb7185",
+    dangerDark: "#be123c",
+    gold: "#fcd34d",
+    goldDark: "#d97706"
+  },
+  business: {
+    bgDark: "#0f172a",
+    bgMid: "#1e293b",
+    primary: "#2563eb",
+    primaryDark: "#1e40af",
+    secondary: "#10b981",
+    secondaryDark: "#047857",
+    accent: "#38bdf8",
+    glow: "#dbeafe",
+    metal: "#e2e8f0",
+    metalDark: "#64748b",
+    outline: "#0f172a",
+    white: "#ffffff",
+    danger: "#e11d48",
+    dangerDark: "#9f1239",
+    gold: "#f59e0b",
+    goldDark: "#b45309"
+  },
+  retro: {
+    bgDark: "#101018",
+    bgMid: "#1e1e36",
+    primary: "#38bdf8",
+    primaryDark: "#0369a1",
+    secondary: "#a855f7",
+    secondaryDark: "#6b21a8",
+    accent: "#4ade80",
+    glow: "#f8fafc",
+    metal: "#cbd5e1",
+    metalDark: "#475569",
+    outline: "#050509",
+    white: "#ffffff",
+    danger: "#f43f5e",
+    dangerDark: "#be123c",
+    gold: "#facc15",
+    goldDark: "#ca8a04"
+  }
+};
+function sanitizeSlug(raw, fallback = "recurso_div") {
+  const clean = String(raw || fallback).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  return clean.slice(0, 36) || fallback;
+}
+function sanitizeIdentifier(raw, fallback = "programa_visual") {
+  let clean = sanitizeSlug(raw, fallback);
+  if (/^[0-9]/.test(clean)) clean = `p_${clean}`;
+  return clean.slice(0, 32) || fallback;
+}
+function escapeDivString(raw) {
+  return String(raw || "").replace(/\\/g, "\\\\").replace(/"/g, "'").replace(/\r?\n/g, " ").trim();
+}
+function escapeXml(raw) {
+  return String(raw || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+}
+function normalizeHexColor(raw) {
+  if (!raw) return void 0;
+  const trimmed = String(raw).trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed;
+  if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
+    const [, r, g, b] = trimmed.split("");
+    return `#${r}${r}${g}${g}${b}${b}`;
+  }
+  return void 0;
+}
+function detectVisualAssetDomain(prompt, existingCode, explicitDomain) {
+  if (explicitDomain) return explicitDomain;
+  const p = String(prompt || "").toLowerCase();
+  const c = String(existingCode || "").toLowerCase();
+  if (/\b(modo\s*8|mode\s*8|m8_|start_mode8|doom|raycast|3d|laberinto\s*3d|sector\s*3d|texturas?\s*(de)?\s*(pared|suelo|cielo|techo|muro)|fpg\s*3d)\b/i.test(
+    p
+  ) || /\bstart_mode8\b/i.test(c) && !/\b(2d|web|landing|app|formulario)\b/i.test(p)) {
+    return "3d";
+  }
+  if (/\b(web|pagina\s+web|sitio\s+web|landing|ecommerce|tienda\s+online|portafolio|portfolio|web_hero|web_page|blog)\b/i.test(
+    p
+  )) {
+    return "web";
+  }
+  if (/\b(app|aplicacion|dashboard|panel\s+de\s+control|inventario|formulario|crud|agenda|crm|factura|catalogo\s+de\s+productos|escritorio|draw_picturebox|draw_image)\b/i.test(
+    p
+  )) {
+    return "app";
+  }
+  return "2d";
+}
+function detectVisualAssetTheme(prompt) {
+  const p = String(prompt || "").toLowerCase();
+  if (/\b(espacio|espacial|nave|galaxia|cosmos|asteroide|planeta|alien|ovni|star)\b/i.test(p)) {
+    return "space";
+  }
+  if (/\b(cyber|cyberpunk|neon|synthwave|futurista|holograma|hacker|robot|mecha|sci[- ]?fi)\b/i.test(p)) {
+    return "cyber";
+  }
+  if (/\b(mazmorra|dungeon|castillo|medieval|caballero|dragon|doom|piedra|cripta|fantasia|rpg)\b/i.test(p)) {
+    return "dungeon";
+  }
+  if (/\b(bosque|selva|naturaleza|planta|arbol|pradera|jungla|ecologia|granero)\b/i.test(p)) {
+    return "forest";
+  }
+  if (/\b(lava|volcan|fuego|infierno|magma|brasa)\b/i.test(p)) {
+    return "lava";
+  }
+  if (/\b(mar|oceano|agua|submarino|isla|playa|pirata|hielo|artico)\b/i.test(p)) {
+    return "ocean";
+  }
+  if (/\b(negocio|empresa|tienda|saas|startup|factura|inventario|crm|finanzas|clinica|cafe|restaurante)\b/i.test(p)) {
+    return "business";
+  }
+  return "retro";
+}
+function buildPaletteForItem(theme, item) {
+  const base = THEME_PALETTES[theme] || THEME_PALETTES.retro;
+  const primary = normalizeHexColor(item?.primaryColor) || base.primary;
+  const secondary = normalizeHexColor(item?.secondaryColor) || base.secondary;
+  const accent = normalizeHexColor(item?.accentColor) || base.accent;
+  return [
+    "#00000000",
+    // 0: transparent
+    base.outline,
+    // 1: dark outline
+    base.bgDark,
+    // 2: deep bg
+    base.bgMid,
+    // 3: mid bg
+    primary,
+    // 4: primary
+    base.primaryDark,
+    // 5: primary dark
+    secondary,
+    // 6: secondary
+    base.secondaryDark,
+    // 7: secondary dark
+    accent,
+    // 8: accent
+    base.glow,
+    // 9: highlight/glow
+    base.metal,
+    // 10: light metal / neutral
+    base.metalDark,
+    // 11: dark metal
+    base.white,
+    // 12: crisp white
+    base.danger,
+    // 13: danger/red
+    base.dangerDark,
+    // 14: danger dark
+    base.gold,
+    // 15: gold
+    base.goldDark
+    // 16: gold dark
+  ];
+}
+function createEmptyGrid(w, h, fill = 0) {
+  return Array.from({ length: h }, () => Array(w).fill(fill));
+}
+function setPx(grid, x, y, colorIdx) {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  if (iy >= 0 && iy < grid.length && ix >= 0 && ix < grid[0].length) {
+    grid[iy][ix] = colorIdx;
+  }
+}
+function fillRect(grid, x, y, w, h, colorIdx) {
+  for (let yy = Math.floor(y); yy < Math.floor(y + h); yy++) {
+    for (let xx = Math.floor(x); xx < Math.floor(x + w); xx++) {
+      setPx(grid, xx, yy, colorIdx);
+    }
+  }
+}
+function fillCircle(grid, cx, cy, r, colorIdx) {
+  const r2 = r * r;
+  for (let y = Math.floor(cy - r); y <= Math.ceil(cy + r); y++) {
+    for (let x = Math.floor(cx - r); x <= Math.ceil(cx + r); x++) {
+      const dx = x - cx;
+      const dy = y - cy;
+      if (dx * dx + dy * dy <= r2) {
+        setPx(grid, x, y, colorIdx);
+      }
+    }
+  }
+}
+function addSpriteOutline(grid, outlineIdx = 1) {
+  const h = grid.length;
+  const w = grid[0]?.length || 0;
+  const toOutline = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (grid[y][x] !== 0) continue;
+      const hasNeighbor = x > 0 && grid[y][x - 1] !== 0 || x < w - 1 && grid[y][x + 1] !== 0 || y > 0 && grid[y - 1][x] !== 0 || y < h - 1 && grid[y + 1][x] !== 0;
+      if (hasNeighbor) toOutline.push([x, y]);
+    }
+  }
+  for (const [x, y] of toOutline) {
+    grid[y][x] = outlineIdx;
+  }
+}
+function hashSeed(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+function renderMotifPixels(role, theme, width, height, motifHint = "") {
+  const grid = createEmptyGrid(width, height, 0);
+  const cx = width / 2;
+  const cy = height / 2;
+  const hint = `${motifHint}`.toLowerCase();
+  if (role === "player") {
+    if (theme === "space" || /\b(nave|ship|cohete|caza|rocket)\b/i.test(hint)) {
+      for (let y = Math.floor(height * 0.1); y < Math.floor(height * 0.85); y++) {
+        const t = (y - height * 0.1) / (height * 0.75);
+        const halfW = t < 0.45 ? 1 + t * width * 0.34 : Math.max(2, width * (0.42 - (t - 0.72) * 0.3));
+        for (let x = Math.floor(cx - halfW); x <= Math.ceil(cx + halfW); x++) {
+          const distCenter = Math.abs(x - cx) / Math.max(1, halfW);
+          setPx(grid, x, y, distCenter > 0.65 ? 5 : distCenter > 0.25 ? 4 : 10);
+        }
+      }
+      fillCircle(grid, cx, height * 0.44, Math.max(2.5, width * 0.12), 8);
+      fillCircle(grid, cx - 1, height * 0.41, Math.max(1.2, width * 0.05), 12);
+      fillRect(grid, cx - width * 0.18, height * 0.82, Math.max(2, width * 0.1), height * 0.12, 15);
+      fillRect(grid, cx + width * 0.08, height * 0.82, Math.max(2, width * 0.1), height * 0.12, 15);
+      addSpriteOutline(grid, 1);
+      return grid;
+    }
+    const headR = Math.max(3.5, width * 0.18);
+    fillCircle(grid, cx, height * 0.28, headR, 10);
+    fillRect(grid, cx - headR * 0.65, height * 0.25, headR * 1.3, Math.max(2, height * 0.08), 8);
+    fillRect(grid, cx - width * 0.22, height * 0.44, width * 0.44, height * 0.28, 4);
+    fillRect(grid, cx - width * 0.14, height * 0.48, width * 0.28, height * 0.12, 9);
+    fillRect(grid, cx - width * 0.32, height * 0.44, width * 0.1, height * 0.2, 6);
+    fillRect(grid, cx + width * 0.22, height * 0.44, width * 0.1, height * 0.2, 6);
+    fillRect(grid, cx - width * 0.2, height * 0.72, width * 0.14, height * 0.18, 5);
+    fillRect(grid, cx + width * 0.06, height * 0.72, width * 0.14, height * 0.18, 5);
+    addSpriteOutline(grid, 1);
+    return grid;
+  }
+  if (role === "enemy") {
+    if (theme === "space" || theme === "cyber") {
+      for (let y = Math.floor(height * 0.22); y < Math.floor(height * 0.78); y++) {
+        const t = (y - height * 0.22) / (height * 0.56);
+        const halfW = Math.sin(t * Math.PI) * width * 0.4;
+        for (let x = Math.floor(cx - halfW); x <= Math.ceil(cx + halfW); x++) {
+          setPx(grid, x, y, t < 0.45 ? 13 : 14);
+        }
+      }
+      fillRect(grid, cx - width * 0.2, height * 0.44, width * 0.12, Math.max(2, height * 0.1), 15);
+      fillRect(grid, cx + width * 0.08, height * 0.44, width * 0.12, Math.max(2, height * 0.1), 15);
+      fillCircle(grid, cx, height * 0.34, Math.max(2, width * 0.1), 9);
+      addSpriteOutline(grid, 1);
+      return grid;
+    }
+    fillCircle(grid, cx, height * 0.55, width * 0.3, 13);
+    fillCircle(grid, cx, height * 0.35, width * 0.22, 14);
+    fillRect(grid, cx - width * 0.14, height * 0.32, Math.max(2, width * 0.09), Math.max(2, height * 0.09), 15);
+    fillRect(grid, cx + width * 0.05, height * 0.32, Math.max(2, width * 0.09), Math.max(2, height * 0.09), 15);
+    fillRect(grid, cx - width * 0.24, height * 0.16, Math.max(2, width * 0.08), height * 0.14, 10);
+    fillRect(grid, cx + width * 0.16, height * 0.16, Math.max(2, width * 0.08), height * 0.14, 10);
+    addSpriteOutline(grid, 1);
+    return grid;
+  }
+  if (role === "boss") {
+    fillRect(grid, width * 0.12, height * 0.22, width * 0.76, height * 0.46, 14);
+    fillRect(grid, width * 0.22, height * 0.14, width * 0.56, height * 0.62, 13);
+    fillRect(grid, width * 0.08, height * 0.55, width * 0.18, height * 0.28, 11);
+    fillRect(grid, width * 0.74, height * 0.55, width * 0.18, height * 0.28, 11);
+    fillCircle(grid, cx, cy, width * 0.15, 15);
+    fillCircle(grid, cx, cy, width * 0.07, 12);
+    addSpriteOutline(grid, 1);
+    return grid;
+  }
+  if (role === "projectile") {
+    fillRect(grid, cx - Math.max(2, width * 0.12), height * 0.12, Math.max(4, width * 0.24), height * 0.76, 8);
+    fillRect(grid, cx - Math.max(1, width * 0.06), height * 0.18, Math.max(2, width * 0.12), height * 0.64, 12);
+    fillCircle(grid, cx, height * 0.25, Math.max(2, width * 0.16), 9);
+    return grid;
+  }
+  if (role === "coin" || role === "gem") {
+    if (role === "gem") {
+      for (let y = Math.floor(height * 0.14); y < Math.floor(height * 0.86); y++) {
+        const t = (y - height * 0.14) / (height * 0.72);
+        const halfW = (t < 0.4 ? t / 0.4 : (1 - t) / 0.6) * width * 0.34;
+        for (let x = Math.floor(cx - halfW); x <= Math.ceil(cx + halfW); x++) {
+          setPx(grid, x, y, x < cx ? 8 : 6);
+        }
+      }
+      fillRect(grid, cx - 2, height * 0.28, 3, height * 0.22, 12);
+    } else {
+      fillCircle(grid, cx, cy, width * 0.32, 16);
+      fillCircle(grid, cx, cy, width * 0.25, 15);
+      fillRect(grid, cx - Math.max(1, width * 0.06), cy - height * 0.16, Math.max(2, width * 0.12), height * 0.32, 9);
+    }
+    addSpriteOutline(grid, 1);
+    return grid;
+  }
+  if (role === "platform") {
+    fillRect(grid, 1, 1, width - 2, height - 2, 11);
+    fillRect(grid, 2, 2, width - 4, Math.max(3, Math.floor(height * 0.26)), 4);
+    for (let x = 4; x < width - 4; x += 8) {
+      fillRect(grid, x, Math.floor(height * 0.45), 4, Math.max(2, Math.floor(height * 0.25)), 10);
+    }
+    addSpriteOutline(grid, 1);
+    return grid;
+  }
+  if (role === "tile_wall") {
+    fillRect(grid, 0, 0, width, height, theme === "cyber" ? 3 : 5);
+    const rowH = Math.max(8, Math.floor(height / 4));
+    const colW = Math.max(12, Math.floor(width / 3));
+    for (let y = 0; y < height; y++) {
+      const rowIdx = Math.floor(y / rowH);
+      const offset = rowIdx % 2 === 0 ? 0 : Math.floor(colW / 2);
+      for (let x = 0; x < width; x++) {
+        const bx = (x + offset) % colW;
+        const by = y % rowH;
+        if (by === 0 || bx === 0) {
+          setPx(grid, x, y, 2);
+        } else if (by === 1 || bx === 1) {
+          setPx(grid, x, y, 9);
+        } else if (theme === "cyber" && (by === Math.floor(rowH / 2) || bx === Math.floor(colW / 2))) {
+          setPx(grid, x, y, by === Math.floor(rowH / 2) && bx > 3 && bx < colW - 3 ? 8 : 4);
+        } else {
+          const noise = (x * 37 + y * 17) % 11 === 0;
+          setPx(grid, x, y, noise ? 11 : theme === "forest" ? 4 : 5);
+        }
+      }
+    }
+    if (theme === "dungeon" || theme === "lava") {
+      fillRect(grid, 0, Math.floor(height * 0.46), width, 3, 8);
+    }
+    return grid;
+  }
+  if (role === "tile_floor") {
+    fillRect(grid, 0, 0, width, height, 2);
+    const tile = Math.max(8, Math.floor(width / 4));
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const checker = (Math.floor(x / tile) + Math.floor(y / tile)) % 2 === 0;
+        const border = x % tile === 0 || y % tile === 0;
+        if (border) {
+          setPx(grid, x, y, theme === "cyber" ? 8 : 1);
+        } else {
+          setPx(grid, x, y, checker ? 3 : 11);
+        }
+      }
+    }
+    return grid;
+  }
+  if (role === "tile_sky") {
+    const seed = hashSeed(`${theme}_${motifHint}_sky`);
+    for (let y = 0; y < height; y++) {
+      const band = y < height * 0.45 ? 2 : 3;
+      for (let x = 0; x < width; x++) {
+        const starRoll = (x * 73856093 ^ y * 19349663 ^ seed) >>> 0;
+        if (starRoll % 67 === 0) {
+          setPx(grid, x, y, 12);
+        } else if (starRoll % 97 === 0) {
+          setPx(grid, x, y, 9);
+        } else {
+          setPx(grid, x, y, band);
+        }
+      }
+    }
+    return grid;
+  }
+  if (role === "backdrop") {
+    const seed = hashSeed(`${theme}_${motifHint}_backdrop`);
+    for (let y = 0; y < height; y++) {
+      const t = y / Math.max(1, height - 1);
+      const baseColor = t < 0.45 ? 2 : t < 0.78 ? 3 : 5;
+      for (let x = 0; x < width; x++) {
+        setPx(grid, x, y, baseColor);
+        if (t < 0.72) {
+          const star = (x * 92821 + y * 68917 + seed >>> 0) % 113;
+          if (star === 0) setPx(grid, x, y, 12);
+          else if (star === 1) setPx(grid, x, y, 8);
+        }
+      }
+    }
+    const horizonY = Math.floor(height * 0.68);
+    for (let x = 0; x < width; x++) {
+      const ridge = theme === "cyber" || theme === "business" ? Math.floor((Math.floor(x / 10) * 37 + seed) % 18 + 4) : Math.floor(Math.abs(Math.sin(x * 0.12) * 14 + Math.cos(x * 0.05) * 8));
+      for (let y = Math.max(0, horizonY - ridge); y < height; y++) {
+        setPx(grid, x, y, y > horizonY ? 2 : 7);
+      }
+      if (theme === "cyber" && x % 10 === 4) {
+        setPx(grid, x, horizonY - Math.max(2, ridge - 3), 8);
+      }
+    }
+    fillRect(grid, 0, horizonY, width, 2, 8);
+    return grid;
+  }
+  fillRect(grid, 0, 0, width, height, 2);
+  fillRect(grid, 2, 2, width - 4, height - 4, 3);
+  fillCircle(grid, width * 0.72, height * 0.42, Math.min(width, height) * 0.24, 4);
+  fillCircle(grid, width * 0.35, height * 0.56, Math.min(width, height) * 0.16, 6);
+  fillRect(grid, width * 0.1, height * 0.24, width * 0.42, Math.max(3, height * 0.12), 12);
+  fillRect(grid, width * 0.1, height * 0.44, width * 0.32, Math.max(2, height * 0.08), 8);
+  return grid;
+}
+function pixelsToSvgDataUrl(graphic) {
+  const w = Math.max(1, graphic.width);
+  const h = Math.max(1, graphic.height);
+  const rects = [];
+  for (let y = 0; y < h; y++) {
+    const row = graphic.pixels[y] || [];
+    for (let x = 0; x < w; x++) {
+      const idx = row[x] || 0;
+      if (idx === 0) continue;
+      const hex = graphic.palette[idx] || "#38bdf8";
+      if (!hex || hex === "#00000000") continue;
+      rects.push(`<rect x="${x}" y="${y}" width="1" height="1" fill="${hex}"/>`);
+    }
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" shape-rendering="crispEdges">${rects.join("")}</svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+function hydrateGraphicDataUrl(graphic) {
+  if (typeof document !== "undefined") {
+    try {
+      const canvas = createGraphicCanvas(graphic);
+      graphic.canvas = canvas;
+      graphic.dataUrl = canvas.toDataURL("image/png");
+      return graphic;
+    } catch {
+    }
+  }
+  if (!graphic.dataUrl) {
+    graphic.dataUrl = pixelsToSvgDataUrl(graphic);
+  }
+  return graphic;
+}
+function generateThemeSvgDataUrl(opts) {
+  const pal = THEME_PALETTES[opts.theme] || THEME_PALETTES.retro;
+  const primary = normalizeHexColor(opts.primary) || pal.primary;
+  const secondary = normalizeHexColor(opts.secondary) || pal.secondary;
+  const accent = normalizeHexColor(opts.accent) || pal.accent;
+  const w = opts.width || (opts.role === "app_icon" ? 128 : 640);
+  const h = opts.height || (opts.role === "app_icon" ? 128 : 320);
+  const title = escapeXml((opts.title || "WXDIV Visual").slice(0, 38));
+  const subtitle = escapeXml((opts.subtitle || opts.theme.toUpperCase()).slice(0, 56));
+  const seed = hashSeed(`${opts.theme}_${opts.title}_${opts.role}`);
+  const gridLines = [];
+  for (let gx = 40; gx < w; gx += 48) {
+    gridLines.push(`<line x1="${gx}" y1="0" x2="${gx}" y2="${h}" stroke="${primary}" stroke-opacity="0.12" stroke-width="1"/>`);
+  }
+  for (let gy = 40; gy < h; gy += 48) {
+    gridLines.push(`<line x1="0" y1="${gy}" x2="${w}" y2="${gy}" stroke="${primary}" stroke-opacity="0.12" stroke-width="1"/>`);
+  }
+  const stars = [];
+  for (let i = 0; i < 18; i++) {
+    const sx = (seed + i * 97) % (w - 40) + 20;
+    const sy = (seed + i * 53) % Math.max(40, Math.floor(h * 0.72)) + 14;
+    const sr = i % 3 + 1.2;
+    stars.push(`<circle cx="${sx}" cy="${sy}" r="${sr}" fill="${i % 2 === 0 ? accent : "#ffffff"}" fill-opacity="0.65"/>`);
+  }
+  if (opts.role === "app_icon") {
+    const svg2 = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${primary}"/><stop offset="100%" stop-color="${secondary}"/></linearGradient></defs><rect width="${w}" height="${h}" rx="28" fill="${pal.bgDark}"/><rect x="8" y="8" width="${w - 16}" height="${h - 16}" rx="22" fill="url(#g)" fill-opacity="0.22" stroke="${primary}" stroke-width="2"/><circle cx="${w * 0.5}" cy="${h * 0.44}" r="${w * 0.22}" fill="url(#g)"/><rect x="${w * 0.28}" y="${h * 0.72}" width="${w * 0.44}" height="10" rx="5" fill="${accent}"/></svg>`;
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg2)}`;
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${pal.bgDark}"/><stop offset="60%" stop-color="${pal.bgMid}"/><stop offset="100%" stop-color="${secondary}" stop-opacity="0.45"/></linearGradient><linearGradient id="orb" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${primary}"/><stop offset="100%" stop-color="${accent}"/></linearGradient></defs><rect width="${w}" height="${h}" rx="18" fill="url(#bg)"/>${gridLines.join("")}${stars.join("")}<circle cx="${Math.round(w * 0.78)}" cy="${Math.round(h * 0.44)}" r="${Math.round(Math.min(w, h) * 0.28)}" fill="url(#orb)" fill-opacity="0.28"/><circle cx="${Math.round(w * 0.78)}" cy="${Math.round(h * 0.44)}" r="${Math.round(Math.min(w, h) * 0.17)}" fill="url(#orb)" fill-opacity="0.72"/><path d="M0 ${Math.round(h * 0.82)} Q ${Math.round(w * 0.28)} ${Math.round(h * 0.66)} ${Math.round(w * 0.55)} ${Math.round(h * 0.78)} T ${w} ${Math.round(h * 0.72)} L ${w} ${h} L 0 ${h} Z" fill="${primary}" fill-opacity="0.24"/><rect x="32" y="${Math.round(h * 0.26)}" width="110" height="24" rx="12" fill="${primary}" fill-opacity="0.22" stroke="${accent}" stroke-opacity="0.6"/><text x="48" y="${Math.round(h * 0.26 + 16)}" font-family="system-ui,sans-serif" font-size="11" font-weight="700" fill="${accent}">${escapeXml(opts.theme.toUpperCase())}</text><text x="32" y="${Math.round(h * 0.52)}" font-family="system-ui,sans-serif" font-size="28" font-weight="800" fill="#ffffff">${title}</text><text x="32" y="${Math.round(h * 0.65)}" font-family="system-ui,sans-serif" font-size="15" font-weight="500" fill="#cbd5e1">${subtitle}</text></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+function generateProceduralDivGraphic(opts) {
+  const width = Math.max(8, Math.min(320, Math.round(opts.width || 32)));
+  const height = Math.max(8, Math.min(240, Math.round(opts.height || 32)));
+  const palette = buildPaletteForItem(opts.theme, opts);
+  const pixels = renderMotifPixels(opts.role, opts.theme, width, height, opts.motif || opts.name);
+  const cx = Math.floor(width / 2);
+  const cy = Math.floor(height / 2);
+  const graphic = {
+    id: opts.id,
+    name: sanitizeSlug(opts.name, `spr_${opts.id}`),
+    description: opts.caption || `${opts.role} (${opts.theme})`,
+    width,
+    height,
+    cx,
+    cy,
+    cpoints: [
+      { id: 0, x: cx, y: cy },
+      { id: 1, x: cx, y: Math.max(0, Math.floor(height * 0.15)) }
+    ],
+    palette,
+    pixels
+  };
+  if (opts.role === "app_banner" || opts.role === "app_icon" || opts.role === "web_hero" || opts.role === "web_card") {
+    graphic.dataUrl = generateThemeSvgDataUrl({
+      role: opts.role,
+      theme: opts.theme,
+      title: opts.caption || opts.name,
+      subtitle: opts.motif || `Recurso visual ${opts.theme}`,
+      primary: opts.primaryColor,
+      secondary: opts.secondaryColor,
+      accent: opts.accentColor,
+      width: opts.role === "app_icon" ? 128 : 640,
+      height: opts.role === "app_icon" ? 128 : 300
+    });
+  } else {
+    hydrateGraphicDataUrl(graphic);
+  }
+  return graphic;
+}
+function deriveProjectTitle(prompt, domain) {
+  const clean = String(prompt || "").replace(/```[\s\S]*?```/g, " ").replace(/\b(crea|genera|haz|construye|dibuja|disena|una?|el|la|los|las|para|con|sprites?|fpg|mapas?|imagenes?|texturas?|codigo|div)\b/gi, " ").replace(/\s+/g, " ").trim();
+  const words = clean.split(" ").filter(Boolean).slice(0, 5);
+  if (words.length >= 2) {
+    return words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ").slice(0, 36);
+  }
+  if (domain === "3d") return "Escena 3D Modo 8";
+  if (domain === "web") return "Plataforma Web Interactiva";
+  if (domain === "app") return "Aplicacion Visual WXDIV";
+  return "Aventura Arcade 2D";
+}
+function inferVisualAssetPlanFromPrompt(prompt, domainOverride, existingCode) {
+  const domain = detectVisualAssetDomain(prompt, existingCode, domainOverride);
+  const theme = detectVisualAssetTheme(prompt);
+  const title = deriveProjectTitle(prompt, domain);
+  const slug = sanitizeSlug(title, domain);
+  const pal = THEME_PALETTES[theme];
+  if (domain === "3d") {
+    const texWall = `TEX_${theme.toUpperCase()}_WALL`;
+    const texFloor = `TEX_${theme.toUpperCase()}_FLOOR`;
+    const texSky = `TEX_${theme.toUpperCase()}_SKY`;
+    return {
+      domain,
+      theme,
+      title,
+      fpgName: "dungeon.fpg",
+      backgroundColor: pal.bgDark,
+      assets: [
+        {
+          kind: "texture",
+          role: "tile_wall",
+          id: 501,
+          name: texWall,
+          width: 64,
+          height: 64,
+          motif: prompt,
+          caption: `Muro 3D ${theme}`
+        },
+        {
+          kind: "texture",
+          role: "tile_floor",
+          id: 502,
+          name: texFloor,
+          width: 64,
+          height: 64,
+          motif: prompt,
+          caption: `Suelo 3D ${theme}`
+        },
+        {
+          kind: "texture",
+          role: "tile_sky",
+          id: 503,
+          name: texSky,
+          width: 64,
+          height: 64,
+          motif: prompt,
+          caption: `Cielo 3D ${theme}`
+        },
+        {
+          kind: "sprite",
+          role: "enemy",
+          id: 103,
+          name: `sentinel_${theme}`,
+          width: 32,
+          height: 32,
+          motif: prompt,
+          caption: "Entidad 3D"
+        }
+      ]
+    };
+  }
+  if (domain === "web") {
+    return {
+      domain,
+      theme,
+      title,
+      fpgName: `${slug}_web.fpg`,
+      backgroundColor: pal.bgDark,
+      assets: [
+        {
+          kind: "image",
+          role: "web_hero",
+          id: 201,
+          name: `hero_${slug}`,
+          width: 640,
+          height: 300,
+          caption: title,
+          motif: `Experiencia web ${theme} generada localmente`
+        },
+        {
+          kind: "image",
+          role: "web_card",
+          id: 202,
+          name: `card_alpha_${slug}`,
+          width: 480,
+          height: 240,
+          caption: "Modulo Interactivo",
+          motif: "Arquitectura modular lista para produccion"
+        },
+        {
+          kind: "image",
+          role: "web_card",
+          id: 203,
+          name: `card_beta_${slug}`,
+          width: 480,
+          height: 240,
+          caption: "Motor Multimedia",
+          motif: "Graficos vectoriales y respuesta inmediata"
+        }
+      ]
+    };
+  }
+  if (domain === "app") {
+    return {
+      domain,
+      theme,
+      title,
+      fpgName: `${slug}_app.fpg`,
+      backgroundColor: "#f1f5f9",
+      assets: [
+        {
+          kind: "image",
+          role: "app_banner",
+          id: 301,
+          name: `banner_${slug}`,
+          width: 592,
+          height: 112,
+          caption: title,
+          motif: "Panel operativo interactivo"
+        },
+        {
+          kind: "image",
+          role: "app_icon",
+          id: 302,
+          name: `icono_${slug}`,
+          width: 128,
+          height: 128,
+          caption: "Icono App",
+          motif: title
+        }
+      ]
+    };
+  }
+  return {
+    domain: "2d",
+    theme,
+    title,
+    fpgName: `${slug}.fpg`,
+    mapName: `fondo_${slug}.map`,
+    backgroundColor: pal.bgDark,
+    assets: [
+      {
+        kind: "sprite",
+        role: "player",
+        id: 101,
+        name: `heroe_${theme}`,
+        width: 32,
+        height: 32,
+        motif: prompt,
+        caption: "Jugador principal"
+      },
+      {
+        kind: "sprite",
+        role: "projectile",
+        id: 102,
+        name: `disparo_${theme}`,
+        width: 16,
+        height: 24,
+        motif: prompt,
+        caption: "Proyectil"
+      },
+      {
+        kind: "sprite",
+        role: "enemy",
+        id: 103,
+        name: `enemigo_${theme}`,
+        width: 32,
+        height: 32,
+        motif: prompt,
+        caption: "Enemigo"
+      },
+      {
+        kind: "sprite",
+        role: "coin",
+        id: 104,
+        name: `recompensa_${theme}`,
+        width: 24,
+        height: 24,
+        motif: prompt,
+        caption: "Coleccionable"
+      },
+      {
+        kind: "map",
+        role: "backdrop",
+        id: 110,
+        name: `fondo_${slug}`,
+        width: 160,
+        height: 120,
+        motif: prompt,
+        caption: `Escenario .MAP ${theme}`
+      }
+    ]
+  };
+}
+function buildDomainVisualDivCode(params) {
+  const { plan } = params;
+  const progName = sanitizeIdentifier(plan.title, `proyecto_${plan.domain}`);
+  const safeTitle = escapeDivString(plan.title);
+  if (plan.domain === "3d") {
+    const wallTex = params.mode8WallTex || `TEX_${plan.theme.toUpperCase()}_WALL`;
+    const floorTex = params.mode8FloorTex || `TEX_${plan.theme.toUpperCase()}_FLOOR`;
+    const skyTex = params.mode8SkyTex || `TEX_${plan.theme.toUpperCase()}_SKY`;
+    return `PROGRAM ${progName};
+
+GLOBAL
+  int fpg_3d = 1;
+  int energia = 100;
+  int cristales = 0;
+
+BEGIN
+  set_mode(m640x480);
+  set_fps(60);
+  fpg_3d = load_fpg("dungeon.fpg");
+  start_mode8_hybrid(0, "${wallTex}", "${floorTex}", "${skyTex}");
+
+  m8_set_doom_sector(0, 0, 140, "${floorTex}", "${skyTex}", 200);
+  m8_add_doom_line(-480, -480, 480, -480, 0, "${wallTex}");
+  m8_add_doom_line(480, -480, 480, 480, 0, "${wallTex}");
+  m8_add_doom_line(480, 480, -480, 480, 0, "${wallTex}");
+  m8_add_doom_line(-480, 480, -480, -480, 0, "${wallTex}");
+
+  camara_3d(0, -180, 40);
+  centinela_3d(160, 120, ${params.enemyGraphId});
+
+  LOOP
+    write(0, 18, 18, 0, "${safeTitle} [Modo 8]");
+    write(0, 18, 36, 0, "Texturas: ${wallTex} / ${floorTex}");
+    FRAME;
+  END
+END
+
+PROCESS camara_3d(int px, int py, int pz)
+BEGIN
+  x = px;
+  y = py;
+  z = pz;
+  ctype = c_m8;
+  LOOP
+    IF (key(_left)) angle += 3000; END
+    IF (key(_right)) angle -= 3000; END
+    IF (key(_up)) advance(8); END
+    IF (key(_down)) advance(-6); END
+    FRAME;
+  END
+END
+
+PROCESS centinela_3d(int px, int py, int g)
+BEGIN
+  x = px;
+  y = py;
+  z = 24;
+  file = 1;
+  graph = g;
+  ctype = c_m8;
+  LOOP
+    angle += 1500;
+    FRAME;
+  END
+END`;
+  }
+  if (plan.domain === "web") {
+    const heroUrl = escapeDivString(params.heroImageUrl || "");
+    const card1Url = escapeDivString(params.cardImageUrls[0] || heroUrl);
+    const card2Url = escapeDivString(params.cardImageUrls[1] || card1Url);
+    const themeTag = plan.theme === "business" ? "saas" : plan.theme === "cyber" ? "cyber" : "space";
+    return `PROGRAM ${progName};
+
+BEGIN
+  set_mode(m640x480);
+  set_fps(60);
+  set_html5_mode(1);
+
+  web_page("${safeTitle}", "${themeTag}");
+  web_navbar("${safeTitle}", "Inicio,Galeria,Funciones,Contacto");
+  web_hero("${safeTitle}", "Experiencia web visual con recursos graficos generados localmente.", "Explorar", "${themeTag}", "${heroUrl}");
+  web_image("${heroUrl}", "${safeTitle}", "Escena principal generada localmente por el motor visual");
+  web_card("Modulo Grafico", "Ilustracion vectorial SVG adaptada al tema ${plan.theme}.", "${card1Url}", "Ver detalles");
+  web_card("Motor Interactivo", "Despliegue HTML5 inmediato sin APIs externas.", "${card2Url}", "Abrir demo");
+  web_feature("Graficos Locales", "SVG y sprites creados directamente en tu navegador.");
+  web_feature("Exportacion Completa", "Listo para WebGL, HTML5 y editor DIV.");
+  web_footer("${safeTitle} - WXDIV 3.0", "Generado localmente");
+
+  LOOP
+    FRAME;
+  END
+END`;
+  }
+  if (plan.domain === "app") {
+    const bannerUrl = escapeDivString(params.appBannerUrl || "");
+    const iconUrl = escapeDivString(params.appIconUrl || bannerUrl);
+    return `PROGRAM ${progName};
+
+GLOBAL
+  string filtro_busqueda = "";
+  string estado_app = "Recursos visuales cargados";
+  int total_items = 2;
+
+BEGIN
+  set_mode(m640x480);
+  set_fps(60);
+  screen_color(rgb(241, 245, 249));
+  set_html5_mode(1);
+
+  LOOP
+    draw_box(16, 16, 624, 68, "#1e293b");
+    write(0, 88, 34, 0, "${safeTitle}");
+    draw_picturebox(26, 22, 48, 48, "${iconUrl}");
+
+    draw_image(24, 78, 592, 108, "${bannerUrl}", "${safeTitle}");
+
+    draw_input(24, 198, 412, 36, filtro_busqueda, "Escribe un elemento o categoria...");
+    draw_button(448, 198, 168, 36, "+ Agregar", agregar_click);
+
+    draw_table(24, 246, 592, 162, "ID,Recurso,Estado", "1,Banner visual ${plan.theme},Activo|2,Icono SVG local,Listo");
+
+    draw_button(24, 422, 160, 38, "Actualizar", actualizar_click);
+    draw_button(196, 422, 160, 38, "Limpiar", limpiar_click);
+    write(0, 376, 434, 0, estado_app);
+
+    FRAME;
+  END
+END
+
+PROCESS agregar_click()
+BEGIN
+  total_items++;
+  estado_app = "Elemento guardado";
+  sound(1, 80, 360);
+END
+
+PROCESS actualizar_click()
+BEGIN
+  estado_app = "Panel actualizado";
+END
+
+PROCESS limpiar_click()
+BEGIN
+  filtro_busqueda = "";
+  estado_app = "Filtro reiniciado";
+END`;
+  }
+  const mapLine = params.mapFileName ? `  mapa_fondo = load_map("${escapeDivString(params.mapFileName)}");
+  put_screen(0, mapa_fondo);
+` : "";
+  const mapDecl = params.mapFileName ? "  int mapa_fondo = 0;\n" : "";
+  return `PROGRAM ${progName};
+
+GLOBAL
+  int fpg_juego = 0;
+${mapDecl}  int puntuacion = 0;
+  int vidas = 3;
+
+BEGIN
+  set_mode(m640x480);
+  set_fps(60);
+  screen_color(rgb(10, 15, 34));
+  fpg_juego = load_fpg("${escapeDivString(plan.fpgName)}");
+${mapLine}
+  jugador(320, 410);
+  enemigo_patrulla(140, 110);
+  enemigo_patrulla(480, 140);
+  moneda_coleccionable(320, 220);
+
+  LOOP
+    write(0, 16, 16, 0, "${safeTitle}");
+    write(0, 16, 34, 0, "Puntos:");
+    write_int(0, 92, 34, 0, OFFSET puntuacion);
+    write(0, 520, 16, 0, "Vidas:");
+    write_int(0, 580, 16, 0, OFFSET vidas);
+    FRAME;
+  END
+END
+
+PROCESS jugador(int px, int py)
+PRIVATE
+  int cooldown = 0;
+BEGIN
+  x = px;
+  y = py;
+  file = fpg_juego;
+  graph = ${params.playerGraphId};
+  size = 115;
+
+  LOOP
+    IF (key(_left) && x > 32) x -= 6; END
+    IF (key(_right) && x < 608) x += 6; END
+    IF (key(_up) && y > 40) y -= 5; END
+    IF (key(_down) && y < 445) y += 5; END
+
+    IF (cooldown > 0) cooldown--; END
+    IF (key(_space) && cooldown == 0)
+      disparo_jugador(x, y - 22);
+      cooldown = 12;
+      sound(1, 70, 520);
+    END
+
+    FRAME;
+  END
+END
+
+PROCESS disparo_jugador(int px, int py)
+BEGIN
+  x = px;
+  y = py;
+  file = fpg_juego;
+  graph = ${params.projectileGraphId};
+  size = 100;
+
+  WHILE (y > -20)
+    y -= 10;
+    FRAME;
+  END
+END
+
+PROCESS enemigo_patrulla(int px, int py)
+PRIVATE
+  int vx = 3;
+BEGIN
+  x = px;
+  y = py;
+  file = fpg_juego;
+  graph = ${params.enemyGraphId};
+  size = 110;
+
+  LOOP
+    x += vx;
+    IF (x < 40 || x > 600)
+      vx = -vx;
+    END
+
+    IF (collision(TYPE disparo_jugador))
+      puntuacion += 100;
+      sound(2, 90, 220);
+      x = rand(60, 580);
+      y = 70;
+    END
+
+    FRAME;
+  END
+END
+
+PROCESS moneda_coleccionable(int px, int py)
+BEGIN
+  x = px;
+  y = py;
+  file = fpg_juego;
+  graph = ${params.coinGraphId};
+  size = 100;
+
+  LOOP
+    angle += 4000;
+    IF (collision(TYPE jugador))
+      puntuacion += 50;
+      sound(3, 75, 680);
+      x = rand(60, 580);
+      y = rand(90, 360);
+    END
+    FRAME;
+  END
+END`;
+}
+function adaptExisting2DCodeWithVisualAssets(existingCode, opts) {
+  let code = existingCode;
+  if (!/\bPROGRAM\b/i.test(code)) return "";
+  if (/load_fpg\s*\(\s*["'][^"']*["']\s*\)/i.test(code)) {
+    code = code.replace(
+      /load_fpg\s*\(\s*["'][^"']*["']\s*\)/i,
+      `load_fpg("${escapeDivString(opts.fpgName)}")`
+    );
+  }
+  if (opts.mapName && !/\bput_screen\b/i.test(code)) {
+    code = code.replace(
+      /(load_fpg\s*\([^)]*\)\s*;)/i,
+      `$1
+  load_map("${escapeDivString(opts.mapName)}");
+  put_screen(0, 1);`
+    );
+  }
+  const replaceProcessGraph = (src, regex, graphId) => {
+    return src.replace(regex, (full, prefix, _oldId, suffix) => `${prefix}${graphId}${suffix}`);
+  };
+  code = replaceProcessGraph(
+    code,
+    /(PROCESS\s+jugador[\s\S]{0,300}?\bgraph\s*=\s*)(\d+)(\s*;)/i,
+    opts.playerGraphId
+  );
+  code = replaceProcessGraph(
+    code,
+    /(PROCESS\s+disparo[^\s(]*[\s\S]{0,260}?\bgraph\s*=\s*)(\d+)(\s*;)/i,
+    opts.projectileGraphId
+  );
+  code = replaceProcessGraph(
+    code,
+    /(PROCESS\s+enemigo[^\s(]*[\s\S]{0,260}?\bgraph\s*=\s*)(\d+)(\s*;)/i,
+    opts.enemyGraphId
+  );
+  code = replaceProcessGraph(
+    code,
+    /(PROCESS\s+(?:moneda|item|coleccionable)[^\s(]*[\s\S]{0,260}?\bgraph\s*=\s*)(\d+)(\s*;)/i,
+    opts.coinGraphId
+  );
+  return code;
+}
+function generate_visual_assets(prompt, domainOrOptions, explicitPlan) {
+  const options = typeof domainOrOptions === "string" ? { domain: domainOrOptions } : domainOrOptions || {};
+  const bridge = activeVisualBridge;
+  const editorBridge = getDivEditorBridge();
+  const currentCode = options.currentCode ?? editorBridge?.getCurrentCode() ?? "";
+  const plan = explicitPlan || inferVisualAssetPlanFromPrompt(prompt, options.domain, currentCode);
+  const existingFpgs = options.existingFpgPackages || bridge?.getFpgPackages() || [];
+  const existingMaps = options.existingMapFiles || bridge?.getMapFiles() || [];
+  const engineLabel = options.engineLabel || "Generador Visual Local";
+  const sprites = [];
+  const mode8Textures = [];
+  const webImages = [];
+  const generatedMedia = [];
+  let mapFile;
+  let playerGraphId = 101;
+  let projectileGraphId = 102;
+  let enemyGraphId = 103;
+  let coinGraphId = 104;
+  let mode8WallTex;
+  let mode8FloorTex;
+  let mode8SkyTex;
+  let heroImageUrl;
+  const cardImageUrls = [];
+  let appBannerUrl;
+  let appIconUrl;
+  plan.assets.forEach((item, index) => {
+    const graphicId = item.id || 101 + index;
+    const graphic = generateProceduralDivGraphic({
+      id: graphicId,
+      name: item.name,
+      role: item.role,
+      theme: plan.theme,
+      width: item.width,
+      height: item.height,
+      primaryColor: item.primaryColor,
+      secondaryColor: item.secondaryColor,
+      accentColor: item.accentColor,
+      motif: item.motif,
+      caption: item.caption || item.name
+    });
+    if (item.role === "player") playerGraphId = graphic.id;
+    else if (item.role === "projectile") projectileGraphId = graphic.id;
+    else if (item.role === "enemy" || item.role === "boss") enemyGraphId = graphic.id;
+    else if (item.role === "coin" || item.role === "gem") coinGraphId = graphic.id;
+    if (item.kind === "map" || item.role === "backdrop") {
+      const mapFilename = plan.mapName || `${sanitizeSlug(item.name, "fondo")}.map`;
+      const nextMapId = Math.max(
+        1,
+        ...existingMaps.map((m) => Number(m.id) || 0).concat([0])
+      ) + (existingMaps.some((m) => m.filename.toLowerCase() === mapFilename.toLowerCase()) ? 0 : 1);
+      const mapGraphic = { ...graphic, id: 1, filename: mapFilename };
+      mapFile = {
+        id: nextMapId,
+        name: item.caption || item.name,
+        filename: mapFilename,
+        virtualPath: `/maps/${mapFilename}`,
+        description: `Mapa ${plan.theme} generado localmente (${graphic.width}x${graphic.height})`,
+        graphic: mapGraphic
+      };
+      generatedMedia.push({
+        id: `vis_map_${Date.now().toString(36)}_${index}`,
+        kind: "map",
+        name: mapFilename,
+        slug: sanitizeSlug(item.name, "mapa"),
+        summary: `${mapFilename} (${graphic.width}x${graphic.height})`,
+        diskPath: `/maps/${mapFilename}`,
+        engineUsed: engineLabel,
+        previewDataUrl: graphic.dataUrl,
+        width: graphic.width,
+        height: graphic.height,
+        style: "backdrop"
+      });
+      if (typeof window !== "undefined") {
+        try {
+          saveGeneratedMediaAssetToAssetTree({
+            name: mapFilename.replace(/\.map$/i, ""),
+            ext: "map",
+            previewDataUrl: graphic.dataUrl,
+            mediaDataUrl: graphic.dataUrl,
+            divSnippet: `load_map("${mapFilename}");
+put_screen(0, 1);`
+          });
+        } catch {
+        }
+      }
+      return;
+    }
+    if (item.kind === "texture" || item.role.startsWith("tile_")) {
+      const canonicalTex = item.name.toUpperCase();
+      const texGraphic = { ...graphic, name: canonicalTex };
+      mode8Textures.push(texGraphic);
+      if (item.role === "tile_wall") mode8WallTex = canonicalTex;
+      else if (item.role === "tile_floor") mode8FloorTex = canonicalTex;
+      else if (item.role === "tile_sky") mode8SkyTex = canonicalTex;
+      if (typeof window !== "undefined" && graphic.dataUrl) {
+        try {
+          saveCustomTexture({
+            name: canonicalTex,
+            displayName: item.caption || canonicalTex,
+            kind: item.role === "tile_wall" ? "wall" : "flat",
+            width: graphic.width,
+            height: graphic.height,
+            dataUrl: graphic.dataUrl,
+            canvas: graphic.canvas,
+            dominantColor: item.primaryColor || THEME_PALETTES[plan.theme].primary
+          });
+          saveGeneratedMediaAssetToAssetTree({
+            name: canonicalTex.toLowerCase(),
+            ext: "png",
+            previewDataUrl: graphic.dataUrl,
+            mediaDataUrl: graphic.dataUrl,
+            divSnippet: `// Textura 3D ${canonicalTex}`
+          });
+        } catch {
+        }
+      }
+      generatedMedia.push({
+        id: `vis_tex_${Date.now().toString(36)}_${index}`,
+        kind: "map",
+        name: `${canonicalTex}.png`,
+        slug: sanitizeSlug(canonicalTex),
+        summary: `Textura Modo 8 ${canonicalTex} (${graphic.width}x${graphic.height})`,
+        diskPath: `/textures/${canonicalTex}.png`,
+        engineUsed: engineLabel,
+        previewDataUrl: graphic.dataUrl,
+        width: graphic.width,
+        height: graphic.height,
+        style: "tilemap"
+      });
+      return;
+    }
+    if (item.kind === "image" || item.role.startsWith("web_") || item.role.startsWith("app_")) {
+      const dataUrl = graphic.dataUrl || "";
+      if (item.role === "web_hero") heroImageUrl = dataUrl;
+      else if (item.role === "web_card") cardImageUrls.push(dataUrl);
+      else if (item.role === "app_banner") appBannerUrl = dataUrl;
+      else if (item.role === "app_icon") appIconUrl = dataUrl;
+      webImages.push({
+        role: item.role,
+        name: item.name,
+        caption: item.caption || item.name,
+        dataUrl,
+        width: graphic.width,
+        height: graphic.height
+      });
+      if (typeof window !== "undefined" && dataUrl) {
+        try {
+          saveGeneratedMediaAssetToAssetTree({
+            name: item.name,
+            ext: "png",
+            previewDataUrl: dataUrl,
+            mediaDataUrl: dataUrl,
+            divSnippet: `// Imagen ${item.name}`
+          });
+        } catch {
+        }
+      }
+      generatedMedia.push({
+        id: `vis_img_${Date.now().toString(36)}_${index}`,
+        kind: "map",
+        name: `${item.name}.svg`,
+        slug: sanitizeSlug(item.name),
+        summary: `Imagen ${item.role} (${plan.domain.toUpperCase()})`,
+        diskPath: `/assets/${item.name}.svg`,
+        engineUsed: engineLabel,
+        previewDataUrl: dataUrl,
+        width: graphic.width,
+        height: graphic.height,
+        style: "backdrop"
+      });
+      sprites.push(graphic);
+      return;
+    }
+    sprites.push(graphic);
+    generatedMedia.push({
+      id: `vis_spr_${Date.now().toString(36)}_${index}`,
+      kind: "map",
+      name: `${item.name} (#${graphic.id})`,
+      slug: sanitizeSlug(item.name),
+      summary: `Sprite #${graphic.id} (${graphic.width}x${graphic.height})`,
+      diskPath: `/${plan.fpgName}#${graphic.id}`,
+      engineUsed: engineLabel,
+      previewDataUrl: graphic.dataUrl,
+      width: graphic.width,
+      height: graphic.height,
+      style: "sprite"
+    });
+  });
+  let fpgPackage;
+  const fpgGraphics = [...sprites, ...mode8Textures];
+  if (fpgGraphics.length > 0) {
+    const existingMatch = existingFpgs.find(
+      (pkg) => pkg.filename.toLowerCase() === plan.fpgName.toLowerCase()
+    );
+    const nextFpgId = existingMatch ? existingMatch.id : plan.domain === "3d" ? 1 : Math.max(2, ...existingFpgs.map((p) => Number(p.id) || 0)) + 1;
+    const mergedExisting = existingMatch ? [...existingMatch.graphics] : [];
+    for (const g of fpgGraphics) {
+      const idx = mergedExisting.findIndex((item) => item.id === g.id);
+      if (idx >= 0) mergedExisting[idx] = g;
+      else mergedExisting.push(g);
+    }
+    fpgPackage = {
+      id: nextFpgId,
+      name: plan.domain === "3d" ? "Dungeon & Textures 3D" : plan.title,
+      filename: plan.fpgName,
+      virtualPath: `/fpg/${plan.fpgName}`,
+      description: `Paquete FPG generado para ${plan.domain.toUpperCase()} (${plan.theme})`,
+      graphics: mergedExisting
+    };
+  }
+  const rawDivCode = buildDomainVisualDivCode({
+    plan,
+    playerGraphId,
+    projectileGraphId,
+    enemyGraphId,
+    coinGraphId,
+    mapFileName: mapFile?.filename,
+    mode8WallTex,
+    mode8FloorTex,
+    mode8SkyTex,
+    heroImageUrl,
+    cardImageUrls,
+    appBannerUrl,
+    appIconUrl
+  });
+  const repairedBase = repairDivCode(rawDivCode);
+  let mergedCode = repairedBase.fixedCode || rawDivCode;
+  if (options.adaptExistingCode && currentCode.trim() && plan.domain === "2d") {
+    const adapted = adaptExisting2DCodeWithVisualAssets(currentCode, {
+      fpgName: plan.fpgName,
+      mapName: mapFile?.filename,
+      playerGraphId,
+      projectileGraphId,
+      enemyGraphId,
+      coinGraphId
+    });
+    if (adapted.trim()) {
+      const repairedAdapted = repairDivCode(adapted);
+      if (validateDivSyntax(repairedAdapted.fixedCode).filter((d) => d.severity === "error").length === 0) {
+        mergedCode = repairedAdapted.fixedCode;
+      }
+    }
+  }
+  const diagnostics = validateDivSyntax(mergedCode).filter((d) => d.severity === "error");
+  let appliedToWorkspace = false;
+  if (options.applyToWorkspace !== false && bridge) {
+    try {
+      bridge.applyVisualAssets({
+        fpgPackage,
+        mirroredMainGraphics: fpgGraphics,
+        mapFile,
+        mode8Textures,
+        summary: `FPG ${plan.fpgName} (${fpgGraphics.length} graficos)${mapFile ? ` + ${mapFile.filename}` : ""}`
+      });
+      appliedToWorkspace = true;
+    } catch {
+      appliedToWorkspace = false;
+    }
+  }
+  let injectedCode = false;
+  if (options.injectCode && editorBridge) {
+    try {
+      editorBridge.applyFullCode(mergedCode, plan.title);
+      injectedCode = true;
+    } catch {
+      injectedCode = false;
+    }
+  }
+  const parts = [];
+  if (sprites.length > 0) parts.push(`${sprites.length} sprites en ${plan.fpgName}`);
+  if (mapFile) parts.push(`mapa ${mapFile.filename}`);
+  if (mode8Textures.length > 0) parts.push(`${mode8Textures.length} texturas 3D`);
+  if (webImages.length > 0) parts.push(`${webImages.length} ilustraciones SVG`);
+  return {
+    ok: diagnostics.length === 0,
+    domain: plan.domain,
+    theme: plan.theme,
+    plan,
+    summary: `Recursos generados (${plan.domain.toUpperCase()} / ${plan.theme}): ${parts.join(", ") || "paquete visual"}.`,
+    fpgPackage,
+    mirroredMainGraphics: fpgGraphics,
+    mapFile,
+    mode8Textures,
+    webImages,
+    generatedMedia,
+    divCode: repairedBase.fixedCode || rawDivCode,
+    mergedCode,
+    appliedToWorkspace,
+    injectedCode,
+    diagnostics
+  };
+}
+
 // src/server/androidCloudCompiler.ts
 var import_node_forge = __toESM(require("node-forge"), 1);
 var import_node_crypto = __toESM(require("node:crypto"), 1);
@@ -554,7 +7786,7 @@ function slugifyName(input, fallback) {
   const cleaned = (input || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
   return cleaned || fallback;
 }
-function hashSeed(text) {
+function hashSeed2(text) {
   let h = 2166136261;
   for (let i = 0; i < text.length; i++) {
     h ^= text.charCodeAt(i);
@@ -919,7 +8151,7 @@ function synthesizeDivMapFromPrompt(options) {
   const prompt = (options.prompt || "mapa aventura pixel art").trim();
   const width = Math.max(32, Math.min(320, Math.round(options.width || 256)));
   const height = Math.max(32, Math.min(240, Math.round(options.height || 256)));
-  const seed = hashSeed(prompt);
+  const seed = hashSeed2(prompt);
   const theme = analyzeMapPrompt(prompt, options.style, options.aiPlan);
   const style = options.style || theme.defaultStyle;
   const name = (options.name || slugifyName(prompt, "mapa_hermes")).slice(0, 31);
@@ -1122,7 +8354,7 @@ function oscSample(type, phase) {
 function synthesizeMusicWavFromPrompt(options) {
   const prompt = (options.prompt || "musica retro arcade").trim();
   const p = prompt.toLowerCase();
-  const seed = hashSeed(prompt);
+  const seed = hashSeed2(prompt);
   const rng = makeRng(seed);
   let genre = "Synthwave Retro";
   let scaleName = "minor";
@@ -1704,14 +8936,20 @@ function sanitizeMediaAiPlan(raw) {
   return Object.keys(plan).length > 0 ? plan : void 0;
 }
 function extractFirstJsonObject(rawText) {
-  const cleaned = rawText.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
+  const cleaned = rawText.replace(/^\uFEFF/, "").replace(/^```(?:json|javascript|js)?\s*/i, "").replace(/```\s*$/i, "").trim();
   const start = cleaned.indexOf("{");
   const end = cleaned.lastIndexOf("}");
   if (start === -1 || end <= start) return null;
+  const slice = cleaned.slice(start, end + 1);
   try {
-    return JSON.parse(cleaned.slice(start, end + 1));
+    return JSON.parse(slice);
   } catch {
-    return null;
+    try {
+      const repaired = slice.replace(/[\u201C\u201D]/g, '"').replace(/([{,]\s*)([a-zA-Z_][a-zA-Z0-9_]*)(\s*:)/g, '$1"$2"$3').replace(/,\s*([}\]])/g, "$1");
+      return JSON.parse(repaired);
+    } catch {
+      return null;
+    }
   }
 }
 async function planMultimediaWithLlm(params) {
@@ -1771,8 +9009,14 @@ Prompt del usuario: ${params.prompt}`;
         signal: AbortSignal.timeout(7e3)
       });
       if (upstream.ok) {
-        const data = await upstream.json();
-        const text = Array.isArray(data?.content) ? data.content.map((b) => b?.text || "").join("\n") : "";
+        const rawText = await upstream.text();
+        let data = null;
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = null;
+        }
+        const text = Array.isArray(data?.content) ? data.content.map((b) => b?.text || "").join("\n") : rawText;
         const plan = sanitizeMediaAiPlan(extractFirstJsonObject(text));
         if (plan) return { plan, engineUsed: `Anthropic (${model}) + Hermes Synth` };
       }
@@ -1810,8 +9054,14 @@ Prompt del usuario: ${params.prompt}`;
         signal: AbortSignal.timeout(7e3)
       });
       if (upstream.ok) {
-        const data = await upstream.json();
-        const text = data?.choices?.[0]?.message?.content || "";
+        const rawText = await upstream.text();
+        let data = null;
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = null;
+        }
+        const text = data?.choices?.[0]?.message?.content || rawText;
         const plan = sanitizeMediaAiPlan(extractFirstJsonObject(text));
         if (plan) {
           return {
@@ -2047,7 +9297,9 @@ REGLAS DE EJECUCI\xD3N:
    - Programas en DIV Games Studio (\`main.prg\`) y sus assets gr\xE1ficos/sonoros (\`.map\`, \`.wav\`).
 2. Cuando el usuario pida crear un proyecto o app, usa \`write_file\` para escribir TODOS los archivos necesarios completos (sin placeholders ni "TODO"), creando una carpeta limpia \`<nombre_proyecto>/...\`.
 3. Cuando el usuario pida im\xE1genes \`.map\`, sprites, tiles, texturas, m\xFAsica o videos, usa \`generate_map_asset\`, \`generate_music_asset\` o \`generate_video_asset\` y guarda tambi\xE9n referencias \xFAtiles si construyes un proyecto.
-4. Siempre responde en espa\xF1ol claro al final resumiendo qu\xE9 archivos escribiste en disco, qu\xE9 algoritmos multimedia ejecutaste y c\xF3mo probar o previsualizar el resultado.`;
+4. Cuando el usuario pida m\xFAsica en bucle, efectos SFX o secuencias de audio DIV para el editor, usa \`generate_audio_sequence(type, complexity)\` para inyectar bloques validados con \`play_music_loop()\` o \`sfx_synth()\` consistentes con \`sound_engine.ts\`.
+5. Cuando el usuario pida construir sprites, paquetes \`.fpg\`, mapas \`.map\`, texturas Modo 8 3D o ilustraciones para apps/webs sincronizados con el c\xF3digo DIV del editor, llama a \`generate_visual_assets(prompt, domain)\` (\`domain\`: \`"2d" | "app" | "3d" | "web"\`).
+6. Siempre responde en espa\xF1ol claro al final resumiendo qu\xE9 archivos escribiste en disco, qu\xE9 algoritmos multimedia ejecutaste y c\xF3mo probar o previsualizar el resultado.`;
 var GEMINI_TOOL_DECLARATIONS = [
   {
     name: "list_files",
@@ -2159,6 +9411,46 @@ var GEMINI_TOOL_DECLARATIONS = [
         name: { type: import_genai.Type.STRING, description: "Nombre corto del video." },
         duration_sec: { type: import_genai.Type.NUMBER, description: "Duraci\xF3n en segundos (4-12)." },
         target_dir: { type: import_genai.Type.STRING, description: "Carpeta destino opcional." }
+      },
+      required: ["prompt"]
+    }
+  },
+  {
+    name: "generate_audio_sequence",
+    description: "Genera e inyecta en el editor DIV bloques de c\xF3digo estructurados y validados que utilizan play_music_loop() o sfx_synth(), con par\xE1metros consistentes con sound_engine.ts (freq 20..4000 Hz, duration 0.015..4.0 s, waveform sine|square|sawtooth|triangle, vol 0..100).",
+    parameters: {
+      type: import_genai.Type.OBJECT,
+      properties: {
+        type: {
+          type: import_genai.Type.STRING,
+          description: "Tipo de secuencia: music | arcade | adventure | boss | dungeon | synthwave | url_loop | sfx | laser | explosion | coin | jump | hit | powerup | blip | sequencer | hybrid."
+        },
+        complexity: {
+          type: import_genai.Type.STRING,
+          description: "Nivel de complejidad: simple | medium | high (o 1 | 2 | 3)."
+        },
+        url: {
+          type: import_genai.Type.STRING,
+          description: "URL o archivo de audio opcional cuando type es url_loop."
+        }
+      },
+      required: ["type", "complexity"]
+    }
+  },
+  {
+    name: "generate_visual_assets",
+    description: "Construye proceduralmente sprites, archivos .fpg, fondos .map, texturas Modo 8 3D o ilustraciones SVG y genera/adapta el c\xF3digo DIV para juegos 2D, Apps, 3D Modo 8 o Webs.",
+    parameters: {
+      type: import_genai.Type.OBJECT,
+      properties: {
+        prompt: {
+          type: import_genai.Type.STRING,
+          description: "Descripci\xF3n visual y funcional del juego 2D, app, escena 3D o web."
+        },
+        domain: {
+          type: import_genai.Type.STRING,
+          description: "Dominio opcional del proyecto: 2d | app | 3d | web."
+        }
       },
       required: ["prompt"]
     }
@@ -2312,6 +9604,87 @@ async function executeAgentTool(toolName, args, ctx) {
         diskPath: asset.diskPath,
         durationSec: asset.durationSec,
         sceneType: asset.videoSpec?.sceneType
+      };
+    } else if (toolName === "generate_audio_sequence") {
+      const seq = generate_audio_sequence(
+        String(args?.type || "music"),
+        args?.complexity ?? "medium",
+        {
+          currentCode: ctx.currentDivCode || "",
+          url: typeof args?.url === "string" ? args.url : void 0,
+          inject: false
+        }
+      );
+      ctx.callbacks?.onEditorCode?.({
+        tool: "generate_audio_sequence",
+        type: seq.type,
+        complexity: seq.complexity,
+        snippet: seq.snippet,
+        programCode: seq.programCode,
+        mergedCode: seq.mergedCode,
+        title: seq.title,
+        summary: seq.summary
+      });
+      summary = `Secuencia DIV generada (${seq.type}, ${seq.complexity}): ${seq.functionsUsed.join("(), ")}()`;
+      resultPayload = {
+        ok: seq.ok,
+        type: seq.type,
+        complexity: seq.complexity,
+        title: seq.title,
+        functionsUsed: seq.functionsUsed,
+        diagnosticsCount: seq.diagnostics.length,
+        snippet: seq.snippet
+      };
+    } else if (toolName === "generate_visual_assets") {
+      const rawDomain = String(args?.domain || "").toLowerCase();
+      const validDomain = rawDomain === "2d" || rawDomain === "app" || rawDomain === "3d" || rawDomain === "web" ? rawDomain : void 0;
+      const visPrompt = String(args?.prompt || "aventura retro 2d con sprites y mapa");
+      const visRes = generate_visual_assets(visPrompt, {
+        domain: validDomain,
+        currentCode: ctx.currentDivCode || "",
+        applyToWorkspace: false,
+        injectCode: false,
+        adaptExistingCode: false,
+        engineLabel: "Hermes Agente Visual"
+      });
+      for (const media of visRes.generatedMedia.slice(0, 4)) {
+        const artifact = {
+          id: media.id,
+          kind: "map",
+          name: media.name,
+          slug: media.slug,
+          summary: media.summary,
+          diskPath: media.diskPath,
+          engineUsed: media.engineUsed,
+          previewDataUrl: media.previewDataUrl,
+          width: media.width,
+          height: media.height,
+          style: media.style
+        };
+        ctx.generatedMedia.push(artifact);
+        ctx.callbacks?.onMediaAsset?.(artifact);
+      }
+      ctx.callbacks?.onEditorCode?.({
+        tool: "generate_visual_assets",
+        type: visRes.domain,
+        complexity: visRes.theme,
+        snippet: visRes.divCode,
+        programCode: visRes.divCode,
+        mergedCode: visRes.mergedCode,
+        title: visRes.plan.title,
+        summary: visPrompt
+      });
+      summary = visRes.summary;
+      resultPayload = {
+        ok: visRes.ok,
+        domain: visRes.domain,
+        theme: visRes.theme,
+        fpgName: visRes.plan.fpgName,
+        mapName: visRes.mapFile?.filename || null,
+        spriteIds: visRes.fpgPackage?.graphics.map((g) => g.id) || [],
+        mode8Textures: visRes.mode8Textures.map((t) => t.name),
+        webImagesCount: visRes.webImages.length,
+        diagnosticsCount: visRes.diagnostics.length
       };
     } else {
       throw new Error(`Herramienta desconocida: ${toolName}`);
@@ -3110,7 +10483,13 @@ ${options.currentDivCode.slice(0, 800)}` : ""}`
         const errBody = await upstream.text().catch(() => "");
         throw new Error(`${options.provider} HTTP ${upstream.status}: ${errBody.slice(0, 180)}`);
       }
-      const data = await upstream.json();
+      const rawBody = await upstream.text();
+      let data = null;
+      try {
+        data = JSON.parse(rawBody);
+      } catch {
+        throw new Error(`${options.provider} devolvi\xF3 una respuesta no JSON.`);
+      }
       const choiceMsg = data?.choices?.[0]?.message;
       if (!choiceMsg) break;
       messages.push(choiceMsg);
@@ -3186,7 +10565,13 @@ async function runAnthropicAgentLoop(options, ctx) {
       if (!upstream.ok) {
         throw new Error(`Anthropic HTTP ${upstream.status}`);
       }
-      const data = await upstream.json();
+      const rawBody = await upstream.text();
+      let data = null;
+      try {
+        data = JSON.parse(rawBody);
+      } catch {
+        throw new Error("Anthropic devolvi\xF3 una respuesta no JSON.");
+      }
       const blocks = Array.isArray(data?.content) ? data.content : [];
       messages.push({ role: "assistant", content: blocks });
       const toolUseBlocks = blocks.filter((b) => b?.type === "tool_use");
@@ -3231,6 +10616,7 @@ async function runHermesAgentLoop(options) {
     generatedMedia: [],
     writtenFiles: [],
     projectSlug: resolvedProjectSlug,
+    currentDivCode: options.currentDivCode,
     callbacks: options.callbacks
   };
   let out;
@@ -3374,6 +10760,8 @@ var WXDIV_SYSTEM_INSTRUCTION = `Eres Hermes IA, el compa\xF1ero, mentor y copilo
 - Apps visuales UI: set_html5_mode(1); draw_button(x, y, w, h, "Texto", proceso_click); draw_input(x, y, w, h, var_texto, "placeholder"); draw_select(...); draw_table(...); draw_modal(...);
 - P\xE1ginas Web HTML5 en WXDIV: set_html5_mode(1); set_title("..."); web_page(titulo, subtitulo, tema); web_navbar(...); web_hero(...); web_stat(...); web_feature(...); web_pricing(...); web_testimonial(...); web_faq(...); web_contact_form(...); web_cta_banner(...); web_footer(...);
 - Modo 8 3D: start_mode8(0, 1, 0); ctype = c_m8; m8_set_doom_sector(...); m8_place_voxel(...); m8_add_model(...). Cuando el usuario edite un mapa 3D y pida a\xF1adir elementos, puedes incluir \`\`\`mode8-actions [{"type":"add_platform","floorHeight":0.75}] \`\`\`.
+- Audio WebAudio y Secuenciadores DIV (\`sound_engine.ts\`): usa \`play_music_loop("arcade"|"adventure"|"boss"|"dungeon"|"synthwave"|"url.mp3", bpm_o_vol, vol_o_rate)\`, \`stop_music_loop()\`, \`is_music_loop_playing()\`, y \`sfx_synth(freq, duration_sec, waveform, volume)\` (donde \`freq\` es 20..4000 Hz, \`duration_sec\` es 0.015..4.0 s, \`waveform\` es "sine"|"square"|"sawtooth"|"triangle", \`volume\` 0..100). Cuando el usuario pida generar o inyectar una secuencia de audio, m\xFAsica en bucle o efectos sintetizados en el editor, puedes llamar a la herramienta \`generate_audio_sequence(type, complexity)\`.
+- Generaci\xF3n Co-Evolutiva de Mapas, Sprites, FPG e Im\xE1genes: cuando el usuario pida crear o integrar sprites, paquetes \`.fpg\`, mapas \`.map\`, texturas Modo 8 3D o ilustraciones para apps/webs junto con c\xF3digo DIV, llama a \`generate_visual_assets(prompt, domain)\` (donde \`domain\` es \`"2d" | "app" | "3d" | "web"\`).
 - REPARACI\xD3N DE C\xD3DIGO: Corrige diagn\xF3sticos de compilaci\xF3n manteniendo la l\xF3gica original del usuario.
 - TUTOR\xCDAS GUIADAS: Si el mensaje incluye [TUTORIAL_PROCESO_DIV:...], [TUTORIAL_FPG_DIV:...], [TUTORIAL_VOZ_DIV:...] o [TUTORIAL_SPRITES_FPG:...], gu\xEDa paso a paso en espa\xF1ol sencillo celebrando lo logrado y entregando un \`\`\`div\`\`\` v\xE1lido si aplica.
 - NO uses HTML crudo, JavaScript, Python ni llaves { } en c\xF3digo DIV.`;
@@ -3920,6 +11308,46 @@ ${safeCustomSystem}` : WXDIV_SYSTEM_INSTRUCTION;
       completedBreaks: req.body?.completedBreaks || 0
     });
     const normalizedHistory = normalizeGeminiHistory(req.body?.history);
+    const generateAudioSequenceDecl = {
+      name: "generate_audio_sequence",
+      description: "Genera e inyecta en el editor DIV bloques de c\xF3digo estructurados y validados que usan play_music_loop() o sfx_synth(), consistentes con sound_engine.ts.",
+      parameters: {
+        type: import_genai2.Type.OBJECT,
+        properties: {
+          type: {
+            type: import_genai2.Type.STRING,
+            description: "Tipo de audio: music | arcade | adventure | boss | dungeon | synthwave | url_loop | sfx | laser | explosion | coin | jump | hit | powerup | blip | sequencer | hybrid."
+          },
+          complexity: {
+            type: import_genai2.Type.STRING,
+            description: "Complejidad del bloque: simple | medium | high."
+          },
+          url: {
+            type: import_genai2.Type.STRING,
+            description: "URL opcional de audio cuando type sea url_loop."
+          }
+        },
+        required: ["type", "complexity"]
+      }
+    };
+    const generateVisualAssetsDecl = {
+      name: "generate_visual_assets",
+      description: "Construye sprites, paquetes .fpg, mapas .map, texturas Modo 8 3D o ilustraciones SVG para apps/webs y genera o adapta el c\xF3digo DIV sincronizado con esos gr\xE1ficos.",
+      parameters: {
+        type: import_genai2.Type.OBJECT,
+        properties: {
+          prompt: {
+            type: import_genai2.Type.STRING,
+            description: "Descripci\xF3n del juego, app, escena 3D o sitio web y de sus gr\xE1ficos/mapas."
+          },
+          domain: {
+            type: import_genai2.Type.STRING,
+            description: "Dominio opcional del proyecto: 2d | app | 3d | web."
+          }
+        },
+        required: ["prompt"]
+      }
+    };
     const modelsToTry = Array.from(
       /* @__PURE__ */ new Set([targetModel, "gemini-4-hydrogen", "gemini-3.1-flash-lite"])
     );
@@ -3930,17 +11358,144 @@ ${safeCustomSystem}` : WXDIV_SYSTEM_INSTRUCTION;
         const chat = ai.chats.create({
           model: candidateModel,
           history: normalizedHistory,
-          config: { systemInstruction: effectiveSystemInstruction }
+          config: {
+            systemInstruction: effectiveSystemInstruction,
+            tools: [{ functionDeclarations: [generateAudioSequenceDecl, generateVisualAssetsDecl] }]
+          }
         });
-        const stream = await chat.sendMessageStream({ message: userMessage2 });
-        for await (const chunk of stream) {
-          if (res.writableEnded) break;
-          const delta = chunk.text || "";
-          if (!delta) continue;
-          streamedAny = true;
-          res.write(`data: ${JSON.stringify({ chunk: delta })}
+        let pendingMessage = userMessage2;
+        for (let round = 0; round < 3; round++) {
+          const stream = await chat.sendMessageStream({ message: pendingMessage });
+          const roundCalls = [];
+          for await (const chunk of stream) {
+            if (res.writableEnded) break;
+            if (Array.isArray(chunk.functionCalls) && chunk.functionCalls.length > 0) {
+              for (const fc of chunk.functionCalls) {
+                roundCalls.push({
+                  id: fc.id,
+                  name: fc.name,
+                  args: fc.args || {}
+                });
+              }
+            }
+            const delta = chunk.text || "";
+            if (!delta) continue;
+            streamedAny = true;
+            res.write(`data: ${JSON.stringify({ chunk: delta })}
 
 `);
+          }
+          if (roundCalls.length === 0 || res.writableEnded) {
+            break;
+          }
+          const functionResponseParts = [];
+          for (const fc of roundCalls) {
+            if (fc.name === "generate_audio_sequence") {
+              const seq = generate_audio_sequence(
+                String(fc.args?.type || "music"),
+                fc.args?.complexity ?? "medium",
+                {
+                  currentCode: typeof req.body?.code === "string" ? req.body.code : "",
+                  url: typeof fc.args?.url === "string" ? fc.args.url : void 0,
+                  inject: false
+                }
+              );
+              streamedAny = true;
+              res.write(
+                `data: ${JSON.stringify({
+                  toolCall: {
+                    name: "generate_audio_sequence",
+                    args: {
+                      type: seq.type,
+                      complexity: seq.complexity,
+                      url: typeof fc.args?.url === "string" ? fc.args.url : void 0
+                    },
+                    result: {
+                      ok: seq.ok,
+                      title: seq.title,
+                      summary: seq.summary,
+                      functionsUsed: seq.functionsUsed,
+                      snippet: seq.snippet,
+                      programCode: seq.programCode,
+                      mergedCode: seq.mergedCode
+                    }
+                  }
+                })}
+
+`
+              );
+              functionResponseParts.push({
+                functionResponse: {
+                  name: fc.name,
+                  response: {
+                    ok: seq.ok,
+                    injectedInEditor: true,
+                    type: seq.type,
+                    complexity: seq.complexity,
+                    title: seq.title,
+                    functionsUsed: seq.functionsUsed,
+                    diagnosticsCount: seq.diagnostics.length
+                  }
+                }
+              });
+            } else if (fc.name === "generate_visual_assets") {
+              const rawDomain = String(fc.args?.domain || "").toLowerCase();
+              const validDomain = rawDomain === "2d" || rawDomain === "app" || rawDomain === "3d" || rawDomain === "web" ? rawDomain : void 0;
+              const visPrompt = String(fc.args?.prompt || req.body?.prompt || "aventura retro 2d");
+              const visRes = generate_visual_assets(visPrompt, {
+                domain: validDomain,
+                currentCode: typeof req.body?.code === "string" ? req.body.code : "",
+                applyToWorkspace: false,
+                injectCode: false,
+                adaptExistingCode: false,
+                engineLabel: "Gemini Cloud Visual"
+              });
+              streamedAny = true;
+              res.write(
+                `data: ${JSON.stringify({
+                  toolCall: {
+                    name: "generate_visual_assets",
+                    args: {
+                      prompt: visPrompt,
+                      domain: visRes.domain
+                    },
+                    result: {
+                      ok: visRes.ok,
+                      domain: visRes.domain,
+                      theme: visRes.theme,
+                      summary: visRes.summary,
+                      fpgName: visRes.plan.fpgName,
+                      mapName: visRes.mapFile?.filename,
+                      spriteCount: visRes.fpgPackage?.graphics.length || 0,
+                      mergedCode: visRes.mergedCode,
+                      generatedMedia: visRes.generatedMedia
+                    }
+                  }
+                })}
+
+`
+              );
+              functionResponseParts.push({
+                functionResponse: {
+                  name: fc.name,
+                  response: {
+                    ok: visRes.ok,
+                    domain: visRes.domain,
+                    theme: visRes.theme,
+                    summary: visRes.summary,
+                    fpgName: visRes.plan.fpgName,
+                    mapName: visRes.mapFile?.filename || null,
+                    spriteIds: visRes.fpgPackage?.graphics.map((g) => g.id) || [],
+                    mode8Textures: visRes.mode8Textures.map((t) => t.name),
+                    webImagesCount: visRes.webImages.length,
+                    diagnosticsCount: visRes.diagnostics.length
+                  }
+                }
+              });
+            }
+          }
+          if (functionResponseParts.length === 0) break;
+          pendingMessage = functionResponseParts;
         }
         if (!res.writableEnded) {
           res.write(
@@ -4443,6 +11998,7 @@ app.post("/api/hermes/agent-run", async (req, res) => {
         onToolResult: (action) => sendEvent({ type: "tool_result", action }),
         onMediaAsset: (asset) => sendEvent({ type: "media_asset", asset }),
         onProjectReady: (project) => sendEvent({ type: "project_ready", project }),
+        onEditorCode: (payload) => sendEvent({ type: "editor_inject", payload }),
         onChunk: (chunk) => sendEvent({ type: "chunk", chunk })
       }
     });
@@ -4528,11 +12084,21 @@ Do not include markdown ticks or any extra text, only the raw JSON.`;
         responseMimeType: "application/json"
       }
     });
-    const parsed = JSON.parse(result.text || "{}");
-    if (!parsed.pixels || !parsed.palette) {
+    const rawText = (result.text || "").replace(/^\uFEFF/, "").trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
+    const startIdx = rawText.indexOf("{");
+    const endIdx = rawText.lastIndexOf("}");
+    const jsonSlice = startIdx !== -1 && endIdx > startIdx ? rawText.slice(startIdx, endIdx + 1).replace(/,\s*([}\]])/g, "$1") : rawText;
+    const parsed = JSON.parse(jsonSlice || "{}");
+    if (!parsed || !Array.isArray(parsed.pixels) || parsed.pixels.length === 0 || !Array.isArray(parsed.palette) || parsed.palette.length === 0) {
       throw new Error("Invalid sprite JSON structure");
     }
-    res.json(parsed);
+    res.json({
+      name: typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim() : name,
+      width: Number(parsed.width) || parsed.pixels[0]?.length || size,
+      height: Number(parsed.height) || parsed.pixels.length || size,
+      palette: parsed.palette,
+      pixels: parsed.pixels
+    });
   } catch (error) {
     console.warn("Gemini sprite API error, providing procedural sprite fallback:", error?.message || error);
     res.json(generateProceduralSpriteFallback(prompt, size, name));
@@ -4831,6 +12397,24 @@ function createInternalFolderAndHtmlMiddleware(staticRoots, options) {
     return next();
   };
 }
+app.use("/api", (_req, res) => {
+  return res.status(404).json({
+    success: false,
+    error: true,
+    message: "Endpoint /api no encontrado."
+  });
+});
+app.use((err, req, res, next) => {
+  if (req.path.startsWith("/api/") || req.originalUrl.startsWith("/api/")) {
+    const status = Number(err?.status || err?.statusCode) || 400;
+    return res.status(status).json({
+      success: false,
+      error: true,
+      message: err?.message || "Error procesando la petici\xF3n JSON en el servidor."
+    });
+  }
+  return next(err);
+});
 async function startServer() {
   const httpServer = import_http.default.createServer(app);
   const publicPath = import_path.default.resolve(process.cwd(), "public");
