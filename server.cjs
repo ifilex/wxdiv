@@ -1954,6 +1954,9 @@ var DIV_BUILTINS = /* @__PURE__ */ new Set([
   "m8_set_height",
   "m8_set_sector",
   "m8_add_light",
+  "m8_explosion",
+  "m8_particle_burst",
+  "m8_clear_particles",
   "m8_add_model",
   "m8_add_voxel",
   "m8_set_fluid",
@@ -2223,6 +2226,7 @@ function validateDivSyntax(code) {
         return false;
       };
       const isControlBlockWithEnd = () => {
+        if (isAssignmentOrVar()) return false;
         let pDepth = 0;
         let bodyStart = -1;
         for (let j = idx + 1; j < tokens.length; j++) {
@@ -2238,7 +2242,7 @@ function validateDivSyntax(code) {
         if (bodyStart === -1) return false;
         let nextNonComm = null;
         for (let j = bodyStart; j < tokens.length; j++) {
-          if (tokens[j].type !== "COMMENT" /* COMMENT */) {
+          if (tokens[j].type !== "COMMENT" /* COMMENT */ && tokens[j].type !== "WHITESPACE" /* WHITESPACE */) {
             nextNonComm = tokens[j];
             break;
           }
@@ -2246,24 +2250,7 @@ function validateDivSyntax(code) {
         if (nextNonComm && nextNonComm.type === "KEYWORD" /* KEYWORD */ && nextNonComm.value.toUpperCase() === "BEGIN") {
           return false;
         }
-        const currentScopeOpeners = blockStack.filter(
-          (b) => ["BEGIN", "LOOP", "SWITCH", "STRUCT", "ONEXIT"].includes(b.keyword)
-        ).length;
-        let futureExplicit = 0;
-        let endCount = 0;
-        for (let j = bodyStart; j < tokens.length; j++) {
-          const tj = tokens[j];
-          if (tj.type === "KEYWORD" /* KEYWORD */) {
-            const upj = tj.value.toUpperCase();
-            if (upj === "PROCESS" || upj === "FUNCTION" || upj === "PROGRAM") break;
-            if (["BEGIN", "LOOP", "SWITCH", "STRUCT", "ONEXIT"].includes(upj)) {
-              futureExplicit++;
-            } else if (upj === "END") {
-              endCount++;
-            }
-          }
-        }
-        return endCount > currentScopeOpeners + futureExplicit;
+        return true;
       };
       if (["BEGIN", "LOOP", "SWITCH", "STRUCT", "ONEXIT"].includes(up)) {
         blockStack.push({ keyword: up, line: t.line, column: t.column });
@@ -2422,16 +2409,91 @@ function validateDivSyntax(code) {
 }
 
 // src/engine/syntaxValidator.ts
+var DIV_STRUCTURE_RULE_CATALOG = [
+  {
+    id: "process-missing-begin",
+    title: "Proceso sin BEGIN",
+    description: "Todo PROCESS o FUNCTION debe declarar un bloque ejecutable BEGIN ... END.",
+    category: "process_closure",
+    defaultSeverity: "error",
+    configKey: "checkProcessClosure",
+    autoFixable: true
+  },
+  {
+    id: "unclosed-process",
+    title: "Proceso sin END",
+    description: "El bloque principal de un PROCESS o FUNCTION debe cerrarse con END.",
+    category: "process_closure",
+    defaultSeverity: "error",
+    configKey: "checkProcessClosure",
+    autoFixable: true
+  },
+  {
+    id: "unclosed-block",
+    title: "Instrucci\xF3n sin END",
+    description: "Cada bloque IF, LOOP, WHILE, FOR, SWITCH, ONEXIT o BEGIN requiere su END.",
+    category: "process_closure",
+    defaultSeverity: "error",
+    configKey: "checkProcessClosure",
+    autoFixable: true
+  },
+  {
+    id: "loop-without-frame",
+    title: "LOOP infinito sin FRAME",
+    description: "Un bucle LOOP o WHILE infinito sin FRAME; interno congela el motor DIV.",
+    category: "process_closure",
+    defaultSeverity: "error",
+    configKey: "checkLoopFrame",
+    autoFixable: true
+  },
+  {
+    id: "extra-end",
+    title: "END sobrante",
+    description: "Detecta palabras END que no corresponden a ning\xFAn bloque abierto.",
+    category: "process_closure",
+    defaultSeverity: "error",
+    configKey: "checkProcessClosure",
+    autoFixable: true
+  },
+  {
+    id: "unexpected-else",
+    title: "ELSE sin IF abierto",
+    description: "Detecta cl\xE1usulas ELSE/ELSIF fuera de un bloque IF activo.",
+    category: "process_closure",
+    defaultSeverity: "error",
+    configKey: "checkProcessClosure",
+    autoFixable: false
+  },
+  {
+    id: "repeat-needs-until",
+    title: "REPEAT cerrado con END",
+    description: "Los bucles REPEAT deben cerrarse con UNTIL (condici\xF3n); y no con END.",
+    category: "process_closure",
+    defaultSeverity: "error",
+    configKey: "checkProcessClosure",
+    autoFixable: true
+  },
+  {
+    id: "c-style-braces",
+    title: "Llaves estilo C",
+    description: "DIV usa BEGIN ... END en lugar de llaves { ... }.",
+    category: "process_closure",
+    defaultSeverity: "error",
+    configKey: "checkProcessClosure",
+    autoFixable: false
+  }
+];
 var DIV_LINTER_PRESETS = {
   estandar: {
     enabled: true,
     preset: "estandar",
-    debounceMs: 320,
+    debounceMs: 260,
     rules: {
       checkHeaderProgram: true,
       checkTyping: true,
       checkBuiltinsArgs: true,
       checkProcessClosure: true,
+      checkGlobalDeclarations: true,
       checkLoopFrame: true,
       checkDuplicateDeclarations: true,
       checkAudioPrecodes: true,
@@ -2441,12 +2503,13 @@ var DIV_LINTER_PRESETS = {
   estricto: {
     enabled: true,
     preset: "estricto",
-    debounceMs: 240,
+    debounceMs: 200,
     rules: {
       checkHeaderProgram: true,
       checkTyping: true,
       checkBuiltinsArgs: true,
       checkProcessClosure: true,
+      checkGlobalDeclarations: true,
       checkLoopFrame: true,
       checkDuplicateDeclarations: true,
       checkAudioPrecodes: true,
@@ -2456,12 +2519,13 @@ var DIV_LINTER_PRESETS = {
   relajado: {
     enabled: true,
     preset: "relajado",
-    debounceMs: 500,
+    debounceMs: 420,
     rules: {
       checkHeaderProgram: false,
       checkTyping: true,
       checkBuiltinsArgs: false,
       checkProcessClosure: true,
+      checkGlobalDeclarations: true,
       checkLoopFrame: true,
       checkDuplicateDeclarations: false,
       checkAudioPrecodes: true,
@@ -2488,6 +2552,19 @@ function createDivLinterConfig(overrides) {
 }
 var NUMERIC_TYPE_KEYWORDS = /* @__PURE__ */ new Set(["INT", "BYTE", "WORD", "FLOAT", "DOUBLE"]);
 var STRING_TYPE_KEYWORDS = /* @__PURE__ */ new Set(["STRING", "CHAR"]);
+var SECTION_TRANSITION_KEYWORDS = /* @__PURE__ */ new Set([
+  "PROGRAM",
+  "GLOBAL",
+  "CONST",
+  "LOCAL",
+  "PRIVATE",
+  "BEGIN",
+  "PROCESS",
+  "FUNCTION",
+  "ONEXIT",
+  "STRUCT",
+  "END"
+]);
 var NUMERIC_BUILTIN_VARS = /* @__PURE__ */ new Set([
   "x",
   "y",
@@ -2509,6 +2586,19 @@ var NUMERIC_BUILTIN_VARS = /* @__PURE__ */ new Set([
   "bigbro",
   "smallbro"
 ]);
+var PARENTHESES_RULES = /* @__PURE__ */ new Set([
+  "unclosed-paren",
+  "unmatched-paren",
+  "unclosed-bracket",
+  "unmatched-bracket"
+]);
+var GLOBAL_RULES = /* @__PURE__ */ new Set([
+  "global-syntax-error",
+  "global-misplaced",
+  "global-missing-semicolon",
+  "global-invalid-initializer",
+  "declaration-with-end"
+]);
 var TYPING_RULES = /* @__PURE__ */ new Set([
   "type-mismatch",
   "builtin-type-mismatch",
@@ -2518,6 +2608,7 @@ var TYPING_RULES = /* @__PURE__ */ new Set([
 ]);
 var CLOSURE_RULES = /* @__PURE__ */ new Set([
   "extra-end",
+  "unexpected-else",
   "repeat-needs-until",
   "unmatched-until",
   "unclosed-block",
@@ -2529,6 +2620,13 @@ var CLOSURE_RULES = /* @__PURE__ */ new Set([
   "unclosed-paren",
   "unmatched-paren"
 ]);
+var CATEGORY_LABELS = {
+  parentheses: "Par\xE9ntesis",
+  process_closure: "Procesos y Bloques",
+  globals: "Variables GLOBAL",
+  typing: "Tipado",
+  syntax: "Sintaxis DIV"
+};
 function isStatementBoundaryToken(tok) {
   if (!tok) return true;
   if (tok.type === "PUNCTUATION" /* PUNCTUATION */ && (tok.value === ";" || tok.value === ":" || tok.value === "}")) {
@@ -2563,39 +2661,101 @@ function isSimpleLiteralEnd(tok) {
   }
   return false;
 }
-function isControlBlockWithEndInStream(tokens, idx, activeScopeDepth) {
+function isControlInstructionRequiringEnd(tokens, idx, inDeclSection) {
+  if (inDeclSection) return { requiresEnd: false, isInfiniteWhile: false };
+  const kw = tokens[idx].value.toUpperCase();
+  const nextImmediate = tokens[idx + 1];
+  if (nextImmediate && nextImmediate.type === "PUNCTUATION" /* PUNCTUATION */ && ["=", ".", ")", ",", ";", ":"].includes(nextImmediate.value)) {
+    return { requiresEnd: false, isInfiniteWhile: false };
+  }
   let pDepth = 0;
   let bodyStart = -1;
+  let condStart = -1;
+  let condEnd = -1;
   for (let j = idx + 1; j < tokens.length; j++) {
-    if (tokens[j].value === "(") pDepth++;
-    else if (tokens[j].value === ")") {
+    if (tokens[j].value === "(") {
+      if (pDepth === 0) condStart = j + 1;
+      pDepth++;
+    } else if (tokens[j].value === ")") {
       pDepth--;
       if (pDepth === 0) {
+        condEnd = j;
         bodyStart = j + 1;
         break;
       }
     }
   }
-  if (bodyStart === -1) return false;
+  if (bodyStart === -1) {
+    return { requiresEnd: false, isInfiniteWhile: false };
+  }
   const nextTok = tokens[bodyStart];
   if (nextTok && nextTok.type === "KEYWORD" /* KEYWORD */ && nextTok.value.toUpperCase() === "BEGIN") {
-    return false;
+    return { requiresEnd: false, isInfiniteWhile: false };
   }
-  let futureExplicit = 0;
-  let endCount = 0;
-  for (let j = bodyStart; j < tokens.length; j++) {
-    const tj = tokens[j];
-    if (tj.type === "KEYWORD" /* KEYWORD */) {
-      const upj = tj.value.toUpperCase();
-      if (upj === "PROCESS" || upj === "FUNCTION" || upj === "PROGRAM") break;
-      if (["BEGIN", "LOOP", "SWITCH", "STRUCT", "ONEXIT"].includes(upj)) {
-        futureExplicit++;
-      } else if (upj === "END") {
-        endCount++;
+  let isInfiniteWhile = false;
+  if (kw === "WHILE" && condStart !== -1 && condEnd > condStart) {
+    const condTokens = tokens.slice(condStart, condEnd);
+    if (condTokens.length === 1) {
+      const cVal = condTokens[0].value.toLowerCase();
+      if (cVal === "true" || condTokens[0].type === "NUMBER" /* NUMBER */ && parseFloat(cVal) !== 0) {
+        isInfiniteWhile = true;
       }
+    } else if (condTokens.length === 3 && condTokens[0].value === condTokens[2].value && condTokens[1].value === "==") {
+      isInfiniteWhile = true;
     }
   }
-  return endCount > activeScopeDepth + futureExplicit;
+  return { requiresEnd: true, isInfiniteWhile };
+}
+function findUnclosedBlockInstructions(events) {
+  const openers = events.filter((e) => e.kind === "open").length;
+  const closers = events.filter((e) => e.kind === "close").length;
+  let remainingShortfall = openers - closers;
+  if (remainingShortfall <= 0) return [];
+  const stack = [];
+  const unclosed = [];
+  for (const ev of events) {
+    if (ev.kind === "open") {
+      stack.push(ev.block);
+      continue;
+    }
+    if (stack.length === 0) continue;
+    const top = stack[stack.length - 1];
+    if (top.column === ev.column || remainingShortfall <= 0) {
+      stack.pop();
+      continue;
+    }
+    let matchIdx = -1;
+    for (let s = stack.length - 1; s >= 0; s--) {
+      if (stack[s].column === ev.column) {
+        const innerCount = stack.length - 1 - s;
+        if (innerCount > 0 && innerCount <= remainingShortfall) {
+          let allStrictlyInner = true;
+          for (let k = s + 1; k < stack.length; k++) {
+            if (stack[k].column <= ev.column) {
+              allStrictlyInner = false;
+              break;
+            }
+          }
+          if (allStrictlyInner) {
+            matchIdx = s;
+          }
+        }
+        break;
+      }
+    }
+    if (matchIdx !== -1) {
+      const skipped = stack.splice(matchIdx + 1);
+      unclosed.push(...skipped);
+      remainingShortfall -= skipped.length;
+      stack.pop();
+    } else {
+      stack.pop();
+    }
+  }
+  if (stack.length > 0) {
+    unclosed.push(...stack);
+  }
+  return unclosed;
 }
 function splitTopLevelArgs2(tokens, openParenIdx) {
   const args = [];
@@ -2623,9 +2783,111 @@ function splitTopLevelArgs2(tokens, openParenIdx) {
   }
   return args;
 }
+function resolveCategory(diag) {
+  if (diag.category) return diag.category;
+  const rule = diag.rule || "";
+  if (PARENTHESES_RULES.has(rule)) return "parentheses";
+  if (GLOBAL_RULES.has(rule)) return "globals";
+  if (TYPING_RULES.has(rule)) return "typing";
+  if (CLOSURE_RULES.has(rule)) return "process_closure";
+  return "syntax";
+}
+function resolveDefaultHint(diag) {
+  if (diag.hint) return diag.hint;
+  const rule = diag.rule || "";
+  switch (rule) {
+    case "unclosed-paren":
+      return "Agrega ')' para cerrar el par\xE9ntesis pendiente en la expresi\xF3n.";
+    case "unmatched-paren":
+      return "Elimina este ')' sobrante o agrega '(' antes de la expresi\xF3n.";
+    case "unclosed-bracket":
+      return "Agrega ']' para cerrar el \xEDndice de arreglo.";
+    case "unmatched-bracket":
+      return "Elimina este ']' sobrante o agrega '[' para abrir el \xEDndice.";
+    case "unclosed-process":
+      return "Agrega 'END' al final del proceso para cerrarlo correctamente.";
+    case "process-missing-begin":
+      return "Agrega un bloque 'BEGIN ... END' despu\xE9s de la cabecera del proceso.";
+    case "unclosed-block":
+      return "Agrega 'END' despu\xE9s de las instrucciones del bloque ('IF', 'LOOP', 'WHILE', 'FOR', 'SWITCH' o 'BEGIN').";
+    case "extra-end":
+      return "Elimina el 'END' sobrante o verifica el cierre de tus bloques anteriores.";
+    case "unexpected-else":
+      return "Aseg\xFArate de que exista un bloque 'IF (...) ' abierto antes de usar 'ELSE'.";
+    case "declaration-with-end":
+      return "En DIV, las secciones GLOBAL/LOCAL/PRIVATE no llevan 'END' al final.";
+    case "global-misplaced":
+      return "Mueve la secci\xF3n 'GLOBAL' al inicio del archivo, fuera de 'BEGIN' y de cualquier 'PROCESS'.";
+    case "global-missing-semicolon":
+      return "Termina cada declaraci\xF3n en 'GLOBAL' con punto y coma ';'.";
+    case "global-invalid-initializer":
+      return "Escribe un valor o expresi\xF3n v\xE1lida despu\xE9s de '=' (ejemplo: vidas = 3;).";
+    case "global-syntax-error":
+      return "Formato v\xE1lido en GLOBAL: 'nombre = valor;' o 'nombre[tama\xF1o];'.";
+    case "duplicate-declaration":
+      return "Usa un nombre distinto o reutiliza la variable ya declarada.";
+    case "loop-without-frame":
+      return "Incluye 'FRAME;' dentro del bucle para ceder control de cuadro al motor DIV y evitar congelamientos.";
+    case "frame-semicolon":
+      return "La instrucci\xF3n 'FRAME;' debe terminar con punto y coma.";
+    case "c-style-braces":
+      return "DIV usa 'BEGIN ... END' en lugar de llaves '{ ... }'.";
+    case "type-mismatch":
+    case "builtin-type-mismatch":
+    case "builtin-arg-type":
+      return "Aseg\xFArate de usar n\xFAmeros o cadenas seg\xFAn el tipo esperado.";
+    default:
+      return "Revisa la sintaxis marcada en el editor.";
+  }
+}
+function enrichDiagnostic(diag, srcLines) {
+  const lineIndex = Math.max(0, Math.min(srcLines.length - 1, diag.line - 1));
+  const lineText = srcLines[lineIndex] || "";
+  const col = Math.max(1, diag.column || 1);
+  let length = diag.length;
+  if (!length || length < 1) {
+    const rest = lineText.slice(Math.max(0, col - 1));
+    const tokenMatch = rest.match(
+      /^(?:[a-zA-Z_][a-zA-Z0-9_]*|"(?:\\.|[^"\\])*"|\d+(?:\.\d+)?|[()[\]{};,=])/
+    );
+    if (tokenMatch && tokenMatch[0].length > 0) {
+      length = tokenMatch[0].length;
+    } else {
+      const trimmedLen = lineText.trim().length;
+      length = trimmedLen > 0 ? Math.min(trimmedLen, 18) : 1;
+    }
+  }
+  const category = resolveCategory(diag);
+  const hint = resolveDefaultHint(diag);
+  return {
+    ...diag,
+    column: col,
+    length,
+    endColumn: diag.endColumn ?? col + length,
+    category,
+    hint
+  };
+}
+function formatDiagnosticsForAiConsole(report) {
+  return report.diagnostics.map((d, idx) => {
+    const category = resolveCategory(d);
+    return {
+      id: `diag-${d.line}-${d.column}-${d.rule || idx}`,
+      severity: d.severity,
+      category,
+      categoryLabel: CATEGORY_LABELS[category],
+      line: d.line,
+      column: d.column,
+      message: d.message,
+      hint: resolveDefaultHint(d),
+      rule: d.rule || "syntax"
+    };
+  });
+}
 function lintDivSyntax(code, configOverride) {
   const config = createDivLinterConfig(configOverride);
   const src = (code || "").replace(/\r\n/g, "\n");
+  const srcLines = src.split("\n");
   if (!config.enabled || !src.trim()) {
     return {
       config,
@@ -2635,8 +2897,19 @@ function lintDivSyntax(code, configOverride) {
       infoCount: 0,
       typingIssuesCount: 0,
       closureIssuesCount: 0,
+      parenthesesIssuesCount: 0,
+      globalIssuesCount: 0,
       processesAnalyzed: [],
       typedVariables: [],
+      globalVariables: [],
+      aiConsoleMessages: [],
+      structureRuleSummary: {
+        totalRulesEvaluated: DIV_STRUCTURE_RULE_CATALOG.length,
+        missingEndCount: 0,
+        infiniteLoopCount: 0,
+        unclosedProcessesCount: 0,
+        triggeredRuleIds: []
+      },
       score: 100,
       isValid: true
     };
@@ -2650,6 +2923,7 @@ function lintDivSyntax(code, configOverride) {
     if (rule.startsWith("audio-") && !config.rules.checkAudioPrecodes) return false;
     if (!config.rules.checkProcessClosure && [
       "extra-end",
+      "unexpected-else",
       "repeat-needs-until",
       "unmatched-until",
       "unclosed-block",
@@ -2662,15 +2936,183 @@ function lintDivSyntax(code, configOverride) {
   });
   const extraDiagnostics = [];
   const typedVariables = [];
+  const globalVariables = [];
   const globalVarTypes = /* @__PURE__ */ new Map();
   const scopeVarTypes = /* @__PURE__ */ new Map();
   const scopeDeclaredLines = /* @__PURE__ */ new Map();
   const processesAnalyzed = [];
+  const unclosedProcessBeginLines = /* @__PURE__ */ new Set();
+  const suppressedBaseUnclosedLines = /* @__PURE__ */ new Set();
+  if (config.rules.checkProcessClosure) {
+    const parenStack = [];
+    const bracketStack = [];
+    const PAREN_BOUNDARY_KEYWORDS = /* @__PURE__ */ new Set([
+      "PROGRAM",
+      "GLOBAL",
+      "CONST",
+      "LOCAL",
+      "PRIVATE",
+      "BEGIN",
+      "END",
+      "PROCESS",
+      "FUNCTION",
+      "LOOP",
+      "REPEAT",
+      "UNTIL",
+      "SWITCH",
+      "ONEXIT",
+      "STRUCT"
+    ]);
+    for (let tIdx = 0; tIdx < allTokens.length; tIdx++) {
+      const tok = allTokens[tIdx];
+      const prevTok = allTokens[tIdx - 1];
+      if (tok.type === "KEYWORD" /* KEYWORD */ && PAREN_BOUNDARY_KEYWORDS.has(tok.value.toUpperCase())) {
+        while (parenStack.length > 0) {
+          const openParen = parenStack.pop();
+          extraDiagnostics.push({
+            line: openParen.line,
+            column: openParen.column,
+            length: 1,
+            endColumn: openParen.column + 1,
+            severity: "error",
+            category: "parentheses",
+            message: `Par\xE9ntesis '(' abierto en la l\xEDnea ${openParen.line}, columna ${openParen.column} sin cerrar antes de '${tok.value.toUpperCase()}'.`,
+            hint: `Agrega ')' antes de '${tok.value.toUpperCase()}' para cerrar el par\xE9ntesis de la l\xEDnea ${openParen.line}.`,
+            rule: "unclosed-paren"
+          });
+        }
+        continue;
+      }
+      if (tok.type !== "PUNCTUATION" /* PUNCTUATION */) continue;
+      if (tok.value === ";") {
+        const inForHeader = parenStack.some((p) => p.isForHeader);
+        if (!inForHeader) {
+          while (parenStack.length > 0) {
+            const openParen = parenStack.pop();
+            extraDiagnostics.push({
+              line: openParen.line,
+              column: openParen.column,
+              length: 1,
+              endColumn: openParen.column + 1,
+              severity: "error",
+              category: "parentheses",
+              message: `Par\xE9ntesis '(' abierto en la l\xEDnea ${openParen.line}, columna ${openParen.column} sin cerrar antes de ';'.`,
+              hint: `Agrega ')' antes del punto y coma ';' en la l\xEDnea ${tok.line}.`,
+              rule: "unclosed-paren"
+            });
+          }
+          while (bracketStack.length > 0) {
+            const openBracket = bracketStack.pop();
+            extraDiagnostics.push({
+              line: openBracket.line,
+              column: openBracket.column,
+              length: 1,
+              endColumn: openBracket.column + 1,
+              severity: "error",
+              category: "parentheses",
+              message: `Corchete '[' abierto en la l\xEDnea ${openBracket.line}, columna ${openBracket.column} sin cerrar antes de ';'.`,
+              hint: `Agrega ']' antes del punto y coma ';' en la l\xEDnea ${tok.line}.`,
+              rule: "unclosed-bracket"
+            });
+          }
+        }
+        continue;
+      }
+      if (tok.value === "(") {
+        const isForHeader = Boolean(prevTok) && prevTok.type === "KEYWORD" /* KEYWORD */ && prevTok.value.toUpperCase() === "FOR";
+        parenStack.push({ line: tok.line, column: tok.column, isForHeader });
+      } else if (tok.value === ")") {
+        if (parenStack.length === 0) {
+          extraDiagnostics.push({
+            line: tok.line,
+            column: tok.column,
+            length: 1,
+            endColumn: tok.column + 1,
+            severity: "error",
+            category: "parentheses",
+            message: `Par\xE9ntesis de cierre ')' inesperado en la l\xEDnea ${tok.line}, columna ${tok.column}: no tiene '(' correspondiente.`,
+            hint: "Elimina este ')' sobrante o agrega '(' antes de la expresi\xF3n.",
+            rule: "unmatched-paren"
+          });
+        } else {
+          parenStack.pop();
+        }
+      } else if (tok.value === "[") {
+        bracketStack.push({ line: tok.line, column: tok.column });
+      } else if (tok.value === "]") {
+        if (bracketStack.length === 0) {
+          extraDiagnostics.push({
+            line: tok.line,
+            column: tok.column,
+            length: 1,
+            endColumn: tok.column + 1,
+            severity: "error",
+            category: "parentheses",
+            message: `Corchete de cierre ']' inesperado en la l\xEDnea ${tok.line}, columna ${tok.column}: no tiene '[' correspondiente.`,
+            hint: "Elimina este ']' sobrante o agrega '[' para abrir el \xEDndice.",
+            rule: "unmatched-bracket"
+          });
+        } else {
+          bracketStack.pop();
+        }
+      }
+    }
+    for (const openParen of parenStack) {
+      extraDiagnostics.push({
+        line: openParen.line,
+        column: openParen.column,
+        length: 1,
+        endColumn: openParen.column + 1,
+        severity: "error",
+        category: "parentheses",
+        message: `Par\xE9ntesis '(' abierto en la l\xEDnea ${openParen.line}, columna ${openParen.column} sin cerrar con ')'.`,
+        hint: `Agrega ')' para cerrar el par\xE9ntesis de la l\xEDnea ${openParen.line}.`,
+        rule: "unclosed-paren"
+      });
+    }
+    for (const openBracket of bracketStack) {
+      extraDiagnostics.push({
+        line: openBracket.line,
+        column: openBracket.column,
+        length: 1,
+        endColumn: openBracket.column + 1,
+        severity: "error",
+        category: "parentheses",
+        message: `Corchete '[' abierto en la l\xEDnea ${openBracket.line}, columna ${openBracket.column} sin cerrar con ']'.`,
+        hint: `Agrega ']' para cerrar el \xEDndice iniciado en la l\xEDnea ${openBracket.line}.`,
+        rule: "unclosed-bracket"
+      });
+    }
+  }
   let currentScope = "GLOBAL";
   let inDeclarationSection = null;
   let inStructDepth = 0;
   let blockStack = [];
+  let mainEvents = [];
+  let processEvents = [];
+  let braceLiteralDepth = 0;
   let activeProcess = null;
+  const pushScopeBlock = (block) => {
+    blockStack.push(block);
+    if (activeProcess) {
+      processEvents.push({ kind: "open", block });
+    } else {
+      mainEvents.push({ kind: "open", block });
+    }
+  };
+  const recordScopeEnd = (tok) => {
+    const ev = { kind: "close", line: tok.line, column: tok.column };
+    if (activeProcess) {
+      processEvents.push(ev);
+    } else {
+      mainEvents.push(ev);
+    }
+  };
+  const getLoopWithoutFrameSeverity = (hasExit) => {
+    if (config.preset === "estricto") return "error";
+    if (!hasExit && config.preset !== "relajado") return "error";
+    return "warning";
+  };
   const getScopeMap = (scope) => {
     let m = scopeVarTypes.get(scope);
     if (!m) {
@@ -2698,15 +3140,21 @@ function lintDivSyntax(code, configOverride) {
   const closeActiveProcessIfAtTop = (nextProcessLine) => {
     if (!activeProcess) return;
     if (!activeProcess.closed) {
-      const openLoop = blockStack.filter((b) => b.keyword === "LOOP");
+      const openLoops = blockStack.filter(
+        (b) => b.keyword === "LOOP" || b.keyword === "WHILE" && b.isInfiniteWhile
+      );
       if (config.rules.checkLoopFrame) {
-        for (const lp of openLoop) {
+        for (const lp of openLoops) {
           if (!lp.hasFrame) {
+            const label = lp.keyword === "LOOP" ? "LOOP" : "WHILE";
             extraDiagnostics.push({
               line: lp.line,
               column: lp.column,
-              severity: config.preset === "estricto" ? "error" : "warning",
-              message: `El bucle 'LOOP' de la l\xEDnea ${lp.line} en '${activeProcess.name}' no contiene 'FRAME;' (podr\xEDa congelar el juego).`,
+              length: lp.length,
+              severity: getLoopWithoutFrameSeverity(lp.hasExit),
+              category: "process_closure",
+              message: !lp.hasExit ? `Bucle '${label}' infinito (l\xEDnea ${lp.line}) en '${activeProcess.name}' sin 'FRAME;' interno: bloquear\xE1 el motor DIV.` : `El bucle '${label}' de la l\xEDnea ${lp.line} en '${activeProcess.name}' no contiene 'FRAME;' interno.`,
+              hint: "Agrega 'FRAME;' dentro del bucle para ceder el control de cuadro al motor DIV.",
               rule: "loop-without-frame"
             });
           }
@@ -2717,19 +3165,59 @@ function lintDivSyntax(code, configOverride) {
           extraDiagnostics.push({
             line: activeProcess.line,
             column: activeProcess.column,
+            length: activeProcess.headerLength,
             severity: "error",
+            category: "process_closure",
             message: `El proceso '${activeProcess.name}' (l\xEDnea ${activeProcess.line}) no tiene bloque 'BEGIN ... END'.`,
+            hint: `Agrega 'BEGIN ... END' debajo de 'PROCESS ${activeProcess.name}'.`,
             rule: "process-missing-begin"
           });
         } else {
-          const contextSuffix = nextProcessLine ? ` antes de declarar el siguiente proceso en la l\xEDnea ${nextProcessLine}` : " al final del archivo";
-          extraDiagnostics.push({
-            line: activeProcess.line,
-            column: activeProcess.column,
-            severity: "error",
-            message: `Proceso '${activeProcess.name}' (l\xEDnea ${activeProcess.line}) mal cerrado${contextSuffix}: falta cerrar ${Math.max(1, blockStack.length)} bloque(s) con 'END'.`,
-            rule: "unclosed-process"
-          });
+          const attributedUnclosed = findUnclosedBlockInstructions(processEvents);
+          const unclosedInner = attributedUnclosed.filter((b) => b.keyword !== "BEGIN");
+          const beginUnclosed = attributedUnclosed.some((b) => b.keyword === "BEGIN");
+          if (unclosedInner.length > 0 && !beginUnclosed) {
+            suppressedBaseUnclosedLines.add(activeProcess.beginLine);
+            for (const item of unclosedInner) {
+              suppressedBaseUnclosedLines.add(item.line);
+              extraDiagnostics.push({
+                line: item.line,
+                column: item.column,
+                length: item.length,
+                severity: "error",
+                category: "process_closure",
+                message: `Falta 'END' despu\xE9s de la instrucci\xF3n '${item.keyword}' (l\xEDnea ${item.line}) dentro de '${activeProcess.name}'.`,
+                hint: `Cierra la instrucci\xF3n '${item.keyword}' de la l\xEDnea ${item.line} con su correspondiente 'END'.`,
+                rule: "unclosed-block"
+              });
+            }
+          } else {
+            unclosedProcessBeginLines.add(activeProcess.beginLine);
+            const contextSuffix = nextProcessLine ? ` antes de declarar el siguiente proceso en la l\xEDnea ${nextProcessLine}` : " al final del archivo";
+            extraDiagnostics.push({
+              line: activeProcess.line,
+              column: activeProcess.column,
+              length: activeProcess.headerLength,
+              severity: "error",
+              category: "process_closure",
+              message: `Proceso '${activeProcess.name}' (l\xEDnea ${activeProcess.line}) sin su respectivo 'END'${contextSuffix}.`,
+              hint: `El cuerpo 'BEGIN' (l\xEDnea ${activeProcess.beginLine}) de '${activeProcess.name}' requiere su cierre con 'END'.`,
+              rule: "unclosed-process"
+            });
+            for (const item of unclosedInner) {
+              suppressedBaseUnclosedLines.add(item.line);
+              extraDiagnostics.push({
+                line: item.line,
+                column: item.column,
+                length: item.length,
+                severity: "error",
+                category: "process_closure",
+                message: `Bloque '${item.keyword}' (l\xEDnea ${item.line}) dentro de '${activeProcess.name}' sin su respectivo 'END'.`,
+                hint: `Agrega 'END' despu\xE9s de '${item.keyword}' en la l\xEDnea ${item.line}.`,
+                rule: "unclosed-block"
+              });
+            }
+          }
         }
       }
       processesAnalyzed.push({
@@ -2743,28 +3231,383 @@ function lintDivSyntax(code, configOverride) {
     }
     activeProcess = null;
     blockStack = [];
+    processEvents = [];
+  };
+  const parseGlobalDeclarationStatement = (startIndex, section) => {
+    let idx = startIndex;
+    const firstTok = allTokens[idx];
+    if (!firstTok) return idx;
+    let explicitKind = null;
+    let rawTypeKeyword;
+    if (firstTok.type === "KEYWORD" /* KEYWORD */) {
+      const up = firstTok.value.toUpperCase();
+      if (NUMERIC_TYPE_KEYWORDS.has(up) || STRING_TYPE_KEYWORDS.has(up)) {
+        explicitKind = NUMERIC_TYPE_KEYWORDS.has(up) ? "number" : "string";
+        rawTypeKeyword = firstTok.value;
+        idx++;
+        const afterType = allTokens[idx];
+        if (!afterType || afterType.type !== "IDENTIFIER" /* IDENTIFIER */) {
+          if (config.rules.checkTyping || config.rules.checkGlobalDeclarations) {
+            extraDiagnostics.push({
+              line: firstTok.line,
+              column: firstTok.column,
+              length: firstTok.value.length,
+              severity: "error",
+              category: "globals",
+              message: `Declaraci\xF3n global de tipo '${firstTok.value}' incompleta en la l\xEDnea ${firstTok.line}: falta el nombre de la variable.`,
+              hint: `Ejemplo v\xE1lido: '${firstTok.value} vidas = 3;'`,
+              rule: "incomplete-declaration"
+            });
+          }
+          while (idx < allTokens.length) {
+            const t = allTokens[idx];
+            if (t.value === ";") return idx;
+            if (t.type === "KEYWORD" /* KEYWORD */ && SECTION_TRANSITION_KEYWORDS.has(t.value.toUpperCase())) {
+              return idx - 1;
+            }
+            idx++;
+          }
+          return idx - 1;
+        }
+      } else {
+        if (config.rules.checkGlobalDeclarations) {
+          extraDiagnostics.push({
+            line: firstTok.line,
+            column: firstTok.column,
+            length: firstTok.value.length,
+            severity: "error",
+            category: "globals",
+            message: `Nombre de variable global inv\xE1lido '${firstTok.value}' en la l\xEDnea ${firstTok.line}: es una palabra reservada de DIV.`,
+            hint: `Usa un identificador distinto que no sea una palabra clave de DIV.`,
+            rule: "global-syntax-error"
+          });
+        }
+        while (idx < allTokens.length) {
+          const t = allTokens[idx];
+          if (t.value === ";") return idx;
+          if (t.type === "KEYWORD" /* KEYWORD */ && SECTION_TRANSITION_KEYWORDS.has(t.value.toUpperCase())) {
+            return idx - 1;
+          }
+          idx++;
+        }
+        return idx - 1;
+      }
+    } else if (firstTok.type !== "IDENTIFIER" /* IDENTIFIER */) {
+      if (config.rules.checkGlobalDeclarations) {
+        extraDiagnostics.push({
+          line: firstTok.line,
+          column: firstTok.column,
+          length: Math.max(1, firstTok.value.length),
+          severity: "error",
+          category: "globals",
+          message: `Declaraci\xF3n inv\xE1lida en secci\xF3n '${section}' en la l\xEDnea ${firstTok.line}: se esperaba un nombre de variable antes de '${firstTok.value}'.`,
+          hint: `Declara variables globales como 'vidas = 3;' o 'puntos;'.`,
+          rule: "global-syntax-error"
+        });
+      }
+      while (idx < allTokens.length) {
+        const t = allTokens[idx];
+        if (t.value === ";") return idx;
+        if (t.type === "KEYWORD" /* KEYWORD */ && SECTION_TRANSITION_KEYWORDS.has(t.value.toUpperCase())) {
+          return idx - 1;
+        }
+        idx++;
+      }
+      return idx - 1;
+    }
+    while (idx < allTokens.length) {
+      const idTok = allTokens[idx];
+      if (!idTok || idTok.type !== "IDENTIFIER" /* IDENTIFIER */) {
+        if (config.rules.checkGlobalDeclarations && idTok) {
+          extraDiagnostics.push({
+            line: idTok.line,
+            column: idTok.column,
+            length: Math.max(1, idTok.value.length),
+            severity: "error",
+            category: "globals",
+            message: `Se esperaba un nombre de variable global v\xE1lido en la l\xEDnea ${idTok.line} tras ','.`,
+            hint: "Elimina la coma sobrante o agrega el identificador de la variable.",
+            rule: "global-syntax-error"
+          });
+        }
+        return idx - 1;
+      }
+      const varLower = idTok.value.toLowerCase();
+      const globalDeclMap = getDeclLinesMap("GLOBAL");
+      if (config.rules.checkDuplicateDeclarations && globalDeclMap.has(varLower)) {
+        const firstLine = globalDeclMap.get(varLower);
+        extraDiagnostics.push({
+          line: idTok.line,
+          column: idTok.column,
+          length: idTok.value.length,
+          severity: config.preset === "estricto" ? "error" : "warning",
+          category: "globals",
+          message: `Variable global '${idTok.value}' ya declarada previamente en la l\xEDnea ${firstLine} dentro de '${section}'.`,
+          hint: `Renombra '${idTok.value}' o elimina la declaraci\xF3n duplicada.`,
+          rule: "duplicate-declaration"
+        });
+      } else {
+        globalDeclMap.set(varLower, idTok.line);
+      }
+      let isArray = false;
+      let hasInitializer = false;
+      let inferredType = explicitKind ?? "dynamic";
+      let scan = idx + 1;
+      while (allTokens[scan]?.value === "[") {
+        isArray = true;
+        scan++;
+        let bDepth = 1;
+        while (scan < allTokens.length && bDepth > 0) {
+          const v = allTokens[scan].value;
+          if (v === "[") bDepth++;
+          else if (v === "]") bDepth--;
+          else if (v === ";") break;
+          else if (allTokens[scan].type === "KEYWORD" /* KEYWORD */ && SECTION_TRANSITION_KEYWORDS.has(allTokens[scan].value.toUpperCase())) {
+            break;
+          }
+          scan++;
+        }
+      }
+      let lastConsumedTok = allTokens[scan - 1] || idTok;
+      if (allTokens[scan]?.value === "=") {
+        hasInitializer = true;
+        const eqTok = allTokens[scan];
+        scan++;
+        const rhsFirst = allTokens[scan];
+        const rhsSecond = allTokens[scan + 1];
+        const rhsMissing = !rhsFirst || rhsFirst.value === ";" || rhsFirst.value === "," || rhsFirst.type === "KEYWORD" /* KEYWORD */ && SECTION_TRANSITION_KEYWORDS.has(rhsFirst.value.toUpperCase());
+        if (rhsMissing) {
+          if (config.rules.checkGlobalDeclarations) {
+            extraDiagnostics.push({
+              line: eqTok.line,
+              column: eqTok.column,
+              length: Math.max(1, idTok.value.length + 2),
+              severity: "error",
+              category: "globals",
+              message: `Inicializador incompleto para la variable global '${idTok.value}' en la l\xEDnea ${eqTok.line}: falta el valor despu\xE9s de '='.`,
+              hint: `Asigna un valor v\xE1lido (ejemplo: ${idTok.value} = 0;).`,
+              rule: "global-invalid-initializer"
+            });
+          }
+        } else {
+          if (explicitKind) {
+            if (config.rules.checkTyping) {
+              if (explicitKind === "number" && rhsFirst.type === "STRING" /* STRING */) {
+                extraDiagnostics.push({
+                  line: rhsFirst.line,
+                  column: rhsFirst.column,
+                  length: rhsFirst.value.length,
+                  severity: "error",
+                  category: "typing",
+                  message: `Error de tipado en GLOBAL: '${idTok.value}' es '${rawTypeKeyword}' (num\xE9rico) y no puede inicializarse con "${rhsFirst.value}".`,
+                  rule: "type-mismatch"
+                });
+              } else if (explicitKind === "string" && rhsFirst.type === "NUMBER" /* NUMBER */ && isSimpleLiteralEnd(rhsSecond)) {
+                extraDiagnostics.push({
+                  line: rhsFirst.line,
+                  column: rhsFirst.column,
+                  length: rhsFirst.value.length,
+                  severity: "error",
+                  category: "typing",
+                  message: `Error de tipado en GLOBAL: '${idTok.value}' es '${rawTypeKeyword}' (texto) y no puede inicializarse con ${rhsFirst.value}.`,
+                  rule: "type-mismatch"
+                });
+              }
+            }
+          } else {
+            if (rhsFirst.type === "STRING" /* STRING */ && isSimpleLiteralEnd(rhsSecond)) {
+              inferredType = "string";
+            } else if ((rhsFirst.type === "NUMBER" /* NUMBER */ || (rhsFirst.value === "-" || rhsFirst.value === "+") && rhsSecond?.type === "NUMBER" /* NUMBER */) && isSimpleLiteralEnd(rhsFirst.type === "NUMBER" /* NUMBER */ ? rhsSecond : allTokens[scan + 2])) {
+              inferredType = "number";
+            }
+          }
+          let pDepth = 0;
+          let bDepth = 0;
+          let exprPrevTok = eqTok;
+          while (scan < allTokens.length) {
+            const cur = allTokens[scan];
+            if (cur.value === "(") pDepth++;
+            else if (cur.value === ")") pDepth = Math.max(0, pDepth - 1);
+            else if (cur.value === "[") bDepth++;
+            else if (cur.value === "]") bDepth = Math.max(0, bDepth - 1);
+            else if (pDepth === 0 && bDepth === 0) {
+              if (cur.value === ";" || cur.value === ",") break;
+              if (cur.type === "KEYWORD" /* KEYWORD */ && SECTION_TRANSITION_KEYWORDS.has(cur.value.toUpperCase())) {
+                break;
+              }
+              const prevWasOperand = exprPrevTok.type === "NUMBER" /* NUMBER */ || exprPrevTok.type === "STRING" /* STRING */ || exprPrevTok.type === "IDENTIFIER" /* IDENTIFIER */ || exprPrevTok.value === ")" || exprPrevTok.value === "]";
+              const curStartsNextStatement = cur.line > exprPrevTok.line && prevWasOperand && (cur.type === "IDENTIFIER" /* IDENTIFIER */ || cur.type === "KEYWORD" /* KEYWORD */ && (NUMERIC_TYPE_KEYWORDS.has(cur.value.toUpperCase()) || STRING_TYPE_KEYWORDS.has(cur.value.toUpperCase())));
+              if (curStartsNextStatement) {
+                break;
+              }
+            }
+            exprPrevTok = cur;
+            lastConsumedTok = cur;
+            scan++;
+          }
+        }
+      } else if (section === "CONST" && config.rules.checkGlobalDeclarations) {
+        extraDiagnostics.push({
+          line: idTok.line,
+          column: idTok.column,
+          length: idTok.value.length,
+          severity: "warning",
+          category: "globals",
+          message: `La constante '${idTok.value}' en 'CONST' (l\xEDnea ${idTok.line}) no tiene valor asignado con '='.`,
+          hint: `Inicializa las constantes al declararlas (ejemplo: ${idTok.value} = 100;).`,
+          rule: "global-invalid-initializer"
+        });
+      }
+      if (explicitKind) {
+        globalVarTypes.set(varLower, explicitKind);
+        typedVariables.push({
+          name: idTok.value,
+          declaredType: explicitKind,
+          rawTypeKeyword,
+          scope: "GLOBAL",
+          line: idTok.line
+        });
+      } else if (inferredType === "number" || inferredType === "string") {
+        globalVarTypes.set(varLower, inferredType);
+      }
+      globalVariables.push({
+        name: idTok.value,
+        section,
+        inferredType,
+        rawTypeKeyword,
+        isArray,
+        hasInitializer,
+        line: idTok.line,
+        column: idTok.column
+      });
+      const afterDecl = allTokens[scan];
+      if (!afterDecl) {
+        if (config.rules.checkGlobalDeclarations) {
+          extraDiagnostics.push({
+            line: lastConsumedTok.line,
+            column: lastConsumedTok.column,
+            length: Math.max(1, lastConsumedTok.value.length),
+            severity: "error",
+            category: "globals",
+            message: `Falta punto y coma ';' al final de la declaraci\xF3n global '${idTok.value}' en la l\xEDnea ${lastConsumedTok.line}.`,
+            hint: `Agrega ';' al final de la l\xEDnea ${lastConsumedTok.line}.`,
+            rule: "global-missing-semicolon"
+          });
+        }
+        return scan - 1;
+      }
+      if (afterDecl.value === ";") {
+        return scan;
+      }
+      if (afterDecl.value === ",") {
+        idx = scan + 1;
+        continue;
+      }
+      if (!hasInitializer && afterDecl.line === idTok.line && (afterDecl.type === "NUMBER" /* NUMBER */ || afterDecl.type === "STRING" /* STRING */ || afterDecl.type === "IDENTIFIER" /* IDENTIFIER */)) {
+        if (config.rules.checkGlobalDeclarations) {
+          extraDiagnostics.push({
+            line: idTok.line,
+            column: idTok.column,
+            length: idTok.value.length,
+            severity: "error",
+            category: "globals",
+            message: `Sintaxis inv\xE1lida en declaraci\xF3n GLOBAL '${idTok.value} ${afterDecl.value}' (l\xEDnea ${idTok.line}): falta '=' antes del valor.`,
+            hint: `Escribe '${idTok.value} = ${afterDecl.type === "STRING" /* STRING */ ? `"${afterDecl.value}"` : afterDecl.value};'.`,
+            rule: "global-syntax-error"
+          });
+        }
+        while (scan < allTokens.length) {
+          if (allTokens[scan].value === ";") return scan;
+          if (allTokens[scan].type === "KEYWORD" /* KEYWORD */ && SECTION_TRANSITION_KEYWORDS.has(allTokens[scan].value.toUpperCase())) {
+            return scan - 1;
+          }
+          scan++;
+        }
+        return scan - 1;
+      }
+      if (config.rules.checkGlobalDeclarations) {
+        extraDiagnostics.push({
+          line: lastConsumedTok.line,
+          column: lastConsumedTok.column,
+          length: Math.max(1, lastConsumedTok.value.length),
+          severity: "error",
+          category: "globals",
+          message: `Falta punto y coma ';' al final de la declaraci\xF3n global '${idTok.value}' en la l\xEDnea ${lastConsumedTok.line}.`,
+          hint: `Agrega ';' despu\xE9s de '${lastConsumedTok.value}' en la l\xEDnea ${lastConsumedTok.line}.`,
+          rule: "global-missing-semicolon"
+        });
+      }
+      return scan - 1;
+    }
+    return idx - 1;
   };
   for (let i = 0; i < allTokens.length; i++) {
     const tok = allTokens[i];
-    if (config.rules.checkProcessClosure && tok.type === "PUNCTUATION" /* PUNCTUATION */ && (tok.value === "{" || tok.value === "}")) {
-      extraDiagnostics.push({
-        line: tok.line,
-        column: tok.column,
-        severity: "error",
-        message: `Llave '${tok.value}' no v\xE1lida en DIV Games Studio (l\xEDnea ${tok.line}): usa 'BEGIN ... END' en lugar de '{ ... }'.`,
-        rule: "c-style-braces"
-      });
+    if (tok.type === "PUNCTUATION" /* PUNCTUATION */ && (tok.value === "{" || tok.value === "}")) {
+      if (tok.value === "{") {
+        const prev = allTokens[i - 1];
+        const next = allTokens[i + 1];
+        const next2 = allTokens[i + 2];
+        const looksLikeObjectLiteral = prev && ["=", "[", ",", "(", ":"].includes(prev.value) || next && (next.type === "IDENTIFIER" /* IDENTIFIER */ || next.type === "STRING" /* STRING */) && next2?.value === ":" || next?.value === "}";
+        if (looksLikeObjectLiteral) {
+          braceLiteralDepth++;
+        } else if (config.rules.checkProcessClosure) {
+          extraDiagnostics.push({
+            line: tok.line,
+            column: tok.column,
+            length: 1,
+            severity: "error",
+            category: "process_closure",
+            message: `Llave '${tok.value}' no v\xE1lida en DIV Games Studio (l\xEDnea ${tok.line}): usa 'BEGIN ... END' en lugar de '{ ... }'.`,
+            hint: "Reemplaza '{ ... }' por 'BEGIN ... END'.",
+            rule: "c-style-braces"
+          });
+        }
+      } else {
+        if (braceLiteralDepth > 0) {
+          braceLiteralDepth--;
+        } else if (config.rules.checkProcessClosure) {
+          extraDiagnostics.push({
+            line: tok.line,
+            column: tok.column,
+            length: 1,
+            severity: "error",
+            category: "process_closure",
+            message: `Llave '${tok.value}' no v\xE1lida en DIV Games Studio (l\xEDnea ${tok.line}): usa 'BEGIN ... END' en lugar de '{ ... }'.`,
+            hint: "Reemplaza '{ ... }' por 'BEGIN ... END'.",
+            rule: "c-style-braces"
+          });
+        }
+      }
+      continue;
     }
     if (tok.type === "KEYWORD" /* KEYWORD */) {
       const up = tok.value.toUpperCase();
-      if (up === "STRUCT") {
-        inStructDepth++;
-        blockStack.push({ keyword: "STRUCT", line: tok.line, column: tok.column });
+      if (up === "PROGRAM") {
+        inDeclarationSection = null;
+        continue;
+      }
+      if (up === "STRUCT" || up === "STORE") {
+        if (up === "STRUCT") inStructDepth++;
+        pushScopeBlock({ keyword: up, line: tok.line, column: tok.column, length: tok.value.length });
         continue;
       }
       if (up === "GLOBAL" || up === "CONST") {
-        inDeclarationSection = up;
-        currentScope = "GLOBAL";
+        if (config.rules.checkGlobalDeclarations && (activeProcess && !activeProcess.closed || blockStack.length > 0)) {
+          extraDiagnostics.push({
+            line: tok.line,
+            column: tok.column,
+            length: tok.value.length,
+            severity: "error",
+            category: "globals",
+            message: `Secci\xF3n '${up}' declarada fuera de lugar en la l\xEDnea ${tok.line}: debe ir antes de 'BEGIN' y fuera de cualquier 'PROCESS'.`,
+            hint: `Usa 'LOCAL' o 'PRIVATE' dentro de un proceso, o mueve '${up}' al encabezado del programa.`,
+            rule: "global-misplaced"
+          });
+        } else {
+          inDeclarationSection = up;
+          currentScope = "GLOBAL";
+        }
         continue;
       }
       if (up === "LOCAL" || up === "PRIVATE") {
@@ -2775,12 +3618,14 @@ function lintDivSyntax(code, configOverride) {
         closeActiveProcessIfAtTop(tok.line);
         const nameTok = allTokens[i + 1];
         const procName = nameTok && nameTok.type === "IDENTIFIER" /* IDENTIFIER */ ? nameTok.value : "(sin_nombre)";
+        const headerLength = nameTok && nameTok.type === "IDENTIFIER" /* IDENTIFIER */ && nameTok.line === tok.line ? nameTok.column + nameTok.value.length - tok.column : tok.value.length;
         currentScope = `PROC:${procName}:${tok.line}`;
         inDeclarationSection = null;
         activeProcess = {
           name: procName,
           line: tok.line,
           column: tok.column,
+          headerLength,
           beginLine: null,
           endLine: null,
           closed: false
@@ -2817,28 +3662,44 @@ function lintDivSyntax(code, configOverride) {
         if (activeProcess && activeProcess.beginLine === null) {
           activeProcess.beginLine = tok.line;
         }
-        blockStack.push({ keyword: "BEGIN", line: tok.line, column: tok.column });
+        pushScopeBlock({ keyword: "BEGIN", line: tok.line, column: tok.column, length: 5 });
         continue;
       }
       if (up === "LOOP") {
-        blockStack.push({ keyword: "LOOP", line: tok.line, column: tok.column, hasFrame: false });
+        pushScopeBlock({
+          keyword: "LOOP",
+          line: tok.line,
+          column: tok.column,
+          length: 4,
+          hasFrame: false,
+          hasExit: false
+        });
         continue;
       }
       if (up === "FRAME") {
         for (let s = blockStack.length - 1; s >= 0; s--) {
-          if (blockStack[s].keyword === "LOOP") {
+          if (blockStack[s].keyword === "LOOP" || blockStack[s].isInfiniteWhile) {
             blockStack[s].hasFrame = true;
+            if (blockStack[s].keyword === "LOOP") break;
+          }
+        }
+        continue;
+      }
+      if (up === "BREAK" || up === "RETURN") {
+        for (let s = blockStack.length - 1; s >= 0; s--) {
+          if (blockStack[s].keyword === "LOOP" || blockStack[s].keyword === "WHILE") {
+            blockStack[s].hasExit = true;
             break;
           }
         }
         continue;
       }
       if (up === "SWITCH" || up === "ONEXIT") {
-        blockStack.push({ keyword: up, line: tok.line, column: tok.column });
+        pushScopeBlock({ keyword: up, line: tok.line, column: tok.column, length: tok.value.length });
         continue;
       }
       if (up === "REPEAT") {
-        blockStack.push({ keyword: "REPEAT", line: tok.line, column: tok.column });
+        blockStack.push({ keyword: "REPEAT", line: tok.line, column: tok.column, length: 6 });
         continue;
       }
       if (up === "UNTIL") {
@@ -2850,39 +3711,73 @@ function lintDivSyntax(code, configOverride) {
         }
         continue;
       }
+      if (up === "ELSE" || up === "ELSIF" || up === "ELSEIF") {
+        if (config.rules.checkProcessClosure && !blockStack.some((b) => b.keyword === "IF")) {
+          extraDiagnostics.push({
+            line: tok.line,
+            column: tok.column,
+            length: tok.value.length,
+            severity: "error",
+            category: "process_closure",
+            message: `'${up}' inesperado en la l\xEDnea ${tok.line}: no hay un bloque 'IF' abierto correspondiente.`,
+            hint: "Verifica que el bloque 'IF' anterior no haya sido cerrado antes del 'ELSE'.",
+            rule: "unexpected-else"
+          });
+        }
+        continue;
+      }
       if (up === "IF" || up === "WHILE" || up === "FOR") {
-        const activeDepth = blockStack.filter(
-          (b) => ["BEGIN", "LOOP", "SWITCH", "STRUCT", "ONEXIT"].includes(b.keyword)
-        ).length;
-        if (isControlBlockWithEndInStream(allTokens, i, activeDepth)) {
-          blockStack.push({ keyword: up, line: tok.line, column: tok.column });
+        const ctrl = isControlInstructionRequiringEnd(
+          allTokens,
+          i,
+          inDeclarationSection !== null
+        );
+        if (ctrl.requiresEnd) {
+          pushScopeBlock({
+            keyword: up,
+            line: tok.line,
+            column: tok.column,
+            length: tok.value.length,
+            hasFrame: false,
+            hasExit: false,
+            isInfiniteWhile: ctrl.isInfiniteWhile
+          });
         }
         continue;
       }
       if (up === "END") {
         if (inDeclarationSection && blockStack.length === 0) {
-          if (config.rules.checkProcessClosure) {
+          if (config.rules.checkProcessClosure || config.rules.checkGlobalDeclarations) {
             extraDiagnostics.push({
               line: tok.line,
               column: tok.column,
+              length: 3,
               severity: "error",
+              category: "globals",
               message: `La secci\xF3n '${inDeclarationSection}' no debe cerrarse con 'END' en DIV Games Studio (l\xEDnea ${tok.line}).`,
+              hint: `Elimina el 'END' sobrante tras '${inDeclarationSection}'; esa secci\xF3n termina autom\xE1ticamente al empezar 'BEGIN' o un 'PROCESS'.`,
               rule: "declaration-with-end"
             });
           }
           inDeclarationSection = null;
           continue;
         }
+        recordScopeEnd(tok);
         const popped = blockStack.pop();
         if (popped?.keyword === "STRUCT") {
           inStructDepth = Math.max(0, inStructDepth - 1);
         }
-        if (popped?.keyword === "LOOP" && config.rules.checkLoopFrame && !popped.hasFrame) {
+        if ((popped?.keyword === "LOOP" || popped?.keyword === "WHILE" && popped.isInfiniteWhile) && config.rules.checkLoopFrame && !popped.hasFrame) {
+          const scopeLabel = activeProcess ? ` en '${activeProcess.name}'` : "";
+          const kwLabel = popped.keyword === "LOOP" ? "LOOP" : "WHILE";
           extraDiagnostics.push({
             line: popped.line,
             column: popped.column,
-            severity: config.preset === "estricto" ? "error" : "warning",
-            message: `Bucle 'LOOP' (l\xEDnea ${popped.line}) sin 'FRAME;': el juego podr\xEDa congelarse al ejecutarlo.`,
+            length: popped.length,
+            severity: getLoopWithoutFrameSeverity(popped.hasExit),
+            category: "process_closure",
+            message: !popped.hasExit ? `Bucle '${kwLabel}' infinito (l\xEDnea ${popped.line})${scopeLabel} sin 'FRAME;' interno: congelar\xE1 el motor DIV.` : `Bucle '${kwLabel}' (l\xEDnea ${popped.line})${scopeLabel} sin 'FRAME;' interno (depende de salida condicional).`,
+            hint: "Agrega 'FRAME;' dentro del bucle antes de 'END' para evitar que el juego se congele.",
             rule: "loop-without-frame"
           });
         }
@@ -2900,14 +3795,20 @@ function lintDivSyntax(code, configOverride) {
         }
         continue;
       }
-      if (NUMERIC_TYPE_KEYWORDS.has(up) || STRING_TYPE_KEYWORDS.has(up)) {
+      if ((inDeclarationSection === "GLOBAL" || inDeclarationSection === "CONST") && inStructDepth === 0) {
+        i = parseGlobalDeclarationStatement(i, inDeclarationSection);
+        continue;
+      }
+      if ((NUMERIC_TYPE_KEYWORDS.has(up) || STRING_TYPE_KEYWORDS.has(up)) && allTokens[i - 1]?.value !== ":") {
         const declaredKind = NUMERIC_TYPE_KEYWORDS.has(up) ? "number" : "string";
         const nextTok = allTokens[i + 1];
         if (config.rules.checkTyping && (!nextTok || nextTok.type === "PUNCTUATION" /* PUNCTUATION */ || nextTok.type === "OPERATOR" /* OPERATOR */)) {
           extraDiagnostics.push({
             line: tok.line,
             column: tok.column,
+            length: tok.value.length,
             severity: "error",
+            category: "typing",
             message: `Declaraci\xF3n de tipo '${tok.value}' incompleta en la l\xEDnea ${tok.line}: falta el nombre de la variable.`,
             rule: "incomplete-declaration"
           });
@@ -2926,7 +3827,9 @@ function lintDivSyntax(code, configOverride) {
               extraDiagnostics.push({
                 line: idTok.line,
                 column: idTok.column,
+                length: idTok.value.length,
                 severity: config.preset === "estricto" ? "error" : "warning",
+                category: "typing",
                 message: `Variable '${idTok.value}' ya declarada previamente en la l\xEDnea ${firstLine} dentro de ${currentScope === "GLOBAL" ? "GLOBAL" : "este proceso"}.`,
                 rule: "duplicate-declaration"
               });
@@ -2957,7 +3860,9 @@ function lintDivSyntax(code, configOverride) {
                 extraDiagnostics.push({
                   line: rhsFirst.line,
                   column: rhsFirst.column,
+                  length: rhsFirst.value.length,
                   severity: "error",
+                  category: "typing",
                   message: `Error de tipado: '${idTok.value}' es '${tok.value}' (num\xE9rico) y no puede inicializarse con el texto "${rhsFirst.value}".`,
                   rule: "type-mismatch"
                 });
@@ -2965,7 +3870,9 @@ function lintDivSyntax(code, configOverride) {
                 extraDiagnostics.push({
                   line: rhsFirst.line,
                   column: rhsFirst.column,
+                  length: rhsFirst.value.length,
                   severity: "error",
+                  category: "typing",
                   message: `Error de tipado: '${idTok.value}' es '${tok.value}' (texto) y no puede inicializarse con el n\xFAmero ${rhsFirst.value}.`,
                   rule: "type-mismatch"
                 });
@@ -2986,7 +3893,12 @@ function lintDivSyntax(code, configOverride) {
           }
           break;
         }
+        continue;
       }
+    }
+    if ((inDeclarationSection === "GLOBAL" || inDeclarationSection === "CONST") && inStructDepth === 0) {
+      i = parseGlobalDeclarationStatement(i, inDeclarationSection);
+      continue;
     }
     if (config.rules.checkTyping && tok.type === "IDENTIFIER" /* IDENTIFIER */ && allTokens[i + 1]?.type === "OPERATOR" /* OPERATOR */ && allTokens[i + 1].value === "=" && isStatementBoundaryToken(allTokens[i - 1])) {
       const varName = tok.value;
@@ -2999,7 +3911,9 @@ function lintDivSyntax(code, configOverride) {
           extraDiagnostics.push({
             line: rhsFirst.line,
             column: rhsFirst.column,
+            length: rhsFirst.value.length,
             severity: "error",
+            category: "typing",
             message: isBuiltin ? `Error de tipado: la propiedad num\xE9rica de DIV '${varName}' no admite cadenas de texto ("${rhsFirst.value}").` : `Error de tipado: la variable num\xE9rica '${varName}' no puede recibir la cadena "${rhsFirst.value}".`,
             rule: isBuiltin ? "builtin-type-mismatch" : "type-mismatch"
           });
@@ -3007,7 +3921,9 @@ function lintDivSyntax(code, configOverride) {
           extraDiagnostics.push({
             line: rhsFirst.line,
             column: rhsFirst.column,
+            length: rhsFirst.value.length,
             severity: "error",
+            category: "typing",
             message: `Error de tipado: la variable de texto '${varName}' no puede recibir el valor num\xE9rico ${rhsFirst.value}.`,
             rule: "type-mismatch"
           });
@@ -3023,7 +3939,9 @@ function lintDivSyntax(code, configOverride) {
           extraDiagnostics.push({
             line: firstArg[0].line,
             column: firstArg[0].column,
+            length: firstArg[0].value.length,
             severity: config.preset === "estricto" ? "error" : "warning",
+            category: "typing",
             message: `Tipado de argumento en 'set_mode': usa una constante de resoluci\xF3n como 'm640x480' o 'm320x200' en lugar del texto "${firstArg[0].value}".`,
             rule: "builtin-arg-type"
           });
@@ -3031,7 +3949,9 @@ function lintDivSyntax(code, configOverride) {
           extraDiagnostics.push({
             line: firstArg[0].line,
             column: firstArg[0].column,
+            length: firstArg[0].value.length,
             severity: "error",
+            category: "typing",
             message: `Tipado de argumento en 'set_fps': se esperaba un n\xFAmero entero (ej. 60), no "${firstArg[0].value}".`,
             rule: "builtin-arg-type"
           });
@@ -3039,7 +3959,9 @@ function lintDivSyntax(code, configOverride) {
           extraDiagnostics.push({
             line: firstArg[0].line,
             column: firstArg[0].column,
+            length: firstArg[0].value.length,
             severity: "error",
+            category: "typing",
             message: `Tipado de argumento en '${fnName}': se esperaba una ruta de archivo entre comillas (string), no ${firstArg[0].value}.`,
             rule: "builtin-arg-type"
           });
@@ -3047,7 +3969,9 @@ function lintDivSyntax(code, configOverride) {
           extraDiagnostics.push({
             line: firstArg[0].line,
             column: firstArg[0].column,
+            length: firstArg[0].value.length,
             severity: "error",
+            category: "typing",
             message: `Tipado de argumento en 'advance': la velocidad debe ser num\xE9rica, no "${firstArg[0].value}".`,
             rule: "builtin-arg-type"
           });
@@ -3057,7 +3981,9 @@ function lintDivSyntax(code, configOverride) {
               extraDiagnostics.push({
                 line: arg[0].line,
                 column: arg[0].column,
+                length: arg[0].value.length,
                 severity: "error",
+                category: "typing",
                 message: `Tipado de argumento en 'rand': los l\xEDmites deben ser num\xE9ricos, no "${arg[0].value}".`,
                 rule: "builtin-arg-type"
               });
@@ -3068,16 +3994,50 @@ function lintDivSyntax(code, configOverride) {
     }
   }
   closeActiveProcessIfAtTop();
-  if (config.rules.checkLoopFrame && blockStack.length > 0) {
-    for (const entry of blockStack) {
-      if (entry.keyword === "LOOP" && !entry.hasFrame) {
-        extraDiagnostics.push({
-          line: entry.line,
-          column: entry.column,
-          severity: config.preset === "estricto" ? "error" : "warning",
-          message: `Bucle 'LOOP' (l\xEDnea ${entry.line}) sin 'FRAME;': podr\xEDa congelar la ejecuci\xF3n.`,
-          rule: "loop-without-frame"
-        });
+  if (blockStack.length > 0) {
+    if (config.rules.checkLoopFrame) {
+      for (const entry of blockStack) {
+        if ((entry.keyword === "LOOP" || entry.keyword === "WHILE" && entry.isInfiniteWhile) && !entry.hasFrame) {
+          const kwLabel = entry.keyword === "LOOP" ? "LOOP" : "WHILE";
+          extraDiagnostics.push({
+            line: entry.line,
+            column: entry.column,
+            length: entry.length,
+            severity: getLoopWithoutFrameSeverity(entry.hasExit),
+            category: "process_closure",
+            message: !entry.hasExit ? `Bucle '${kwLabel}' infinito (l\xEDnea ${entry.line}) sin 'FRAME;' interno: congelar\xE1 la ejecuci\xF3n.` : `Bucle '${kwLabel}' (l\xEDnea ${entry.line}) sin 'FRAME;' interno.`,
+            hint: "Agrega 'FRAME;' dentro del bucle antes de 'END'.",
+            rule: "loop-without-frame"
+          });
+        }
+      }
+    }
+    if (config.rules.checkProcessClosure && mainEvents.length > 0) {
+      const mainUnclosed = findUnclosedBlockInstructions(mainEvents);
+      if (mainUnclosed.length > 0) {
+        for (const ev of mainEvents) {
+          if (ev.kind === "open" && ev.block.keyword === "BEGIN") {
+            const isBeginStillUnclosed = mainUnclosed.some(
+              (u) => u.line === ev.block.line && u.keyword === "BEGIN"
+            );
+            if (!isBeginStillUnclosed) {
+              suppressedBaseUnclosedLines.add(ev.block.line);
+            }
+          }
+        }
+        for (const item of mainUnclosed) {
+          suppressedBaseUnclosedLines.add(item.line);
+          extraDiagnostics.push({
+            line: item.line,
+            column: item.column,
+            length: item.length,
+            severity: "error",
+            category: "process_closure",
+            message: `Falta '${item.keyword === "REPEAT" ? "UNTIL" : "END"}' despu\xE9s de la instrucci\xF3n '${item.keyword}' iniciada en la l\xEDnea ${item.line}.`,
+            hint: `Cierra la instrucci\xF3n '${item.keyword}' de la l\xEDnea ${item.line} con '${item.keyword === "REPEAT" ? "UNTIL (condici\xF3n);" : "END"}'.`,
+            rule: "unclosed-block"
+          });
+        }
       }
     }
   }
@@ -3085,17 +4045,25 @@ function lintDivSyntax(code, configOverride) {
     extraDiagnostics.push({
       line: 1,
       column: 1,
+      length: 7,
       severity: "info",
+      category: "syntax",
       message: "Modo estricto: se recomienda invocar 'set_mode(m640x480);' al inicio de BEGIN.",
+      hint: "Incluye set_mode(m640x480); dentro del bloque BEGIN principal.",
       rule: "style-missing-set-mode"
     });
   }
-  const mergedMap = /* @__PURE__ */ new Map();
-  for (const diag of [...baseDiagnostics, ...extraDiagnostics]) {
-    const key = `${diag.line}:${diag.rule || diag.message}`;
-    if (!mergedMap.has(key)) {
-      mergedMap.set(key, diag);
+  const filteredBase = baseDiagnostics.filter((d) => {
+    if (d.rule === "unclosed-block" && (unclosedProcessBeginLines.has(d.line) || suppressedBaseUnclosedLines.has(d.line))) {
+      return false;
     }
+    return true;
+  });
+  const mergedMap = /* @__PURE__ */ new Map();
+  for (const diag of [...filteredBase, ...extraDiagnostics]) {
+    const enriched = enrichDiagnostic(diag, srcLines);
+    const key = enriched.rule === "unclosed-paren" || enriched.rule === "unmatched-paren" ? `${enriched.line}:${enriched.column}:${enriched.rule}` : `${enriched.line}:${enriched.rule || enriched.message}`;
+    mergedMap.set(key, enriched);
   }
   const diagnostics = Array.from(mergedMap.values()).sort(
     (a, b) => a.line - b.line || a.column - b.column
@@ -3103,9 +4071,27 @@ function lintDivSyntax(code, configOverride) {
   const errorCount = diagnostics.filter((d) => d.severity === "error").length;
   const warningCount = diagnostics.filter((d) => d.severity === "warning").length;
   const infoCount = diagnostics.filter((d) => d.severity === "info").length;
-  const typingIssuesCount = diagnostics.filter((d) => d.rule && TYPING_RULES.has(d.rule)).length;
-  const closureIssuesCount = diagnostics.filter((d) => d.rule && CLOSURE_RULES.has(d.rule)).length;
+  const typingIssuesCount = diagnostics.filter((d) => d.category === "typing").length;
+  const closureIssuesCount = diagnostics.filter((d) => d.category === "process_closure").length;
+  const parenthesesIssuesCount = diagnostics.filter((d) => d.category === "parentheses").length;
+  const globalIssuesCount = diagnostics.filter((d) => d.category === "globals").length;
   const score = Math.max(0, 100 - errorCount * 18 - warningCount * 6 - infoCount * 2);
+  const aiConsoleMessages = formatDiagnosticsForAiConsole({ diagnostics });
+  const structureRuleSummary = {
+    totalRulesEvaluated: DIV_STRUCTURE_RULE_CATALOG.length,
+    missingEndCount: diagnostics.filter(
+      (d) => ["unclosed-block", "unclosed-process", "process-missing-begin"].includes(d.rule || "")
+    ).length,
+    infiniteLoopCount: diagnostics.filter((d) => d.rule === "loop-without-frame").length,
+    unclosedProcessesCount: diagnostics.filter(
+      (d) => ["unclosed-process", "process-missing-begin"].includes(d.rule || "")
+    ).length,
+    triggeredRuleIds: Array.from(
+      new Set(
+        diagnostics.filter((d) => d.category === "process_closure" && d.rule).map((d) => d.rule)
+      )
+    )
+  };
   return {
     config,
     diagnostics,
@@ -3114,8 +4100,13 @@ function lintDivSyntax(code, configOverride) {
     infoCount,
     typingIssuesCount,
     closureIssuesCount,
+    parenthesesIssuesCount,
+    globalIssuesCount,
     processesAnalyzed,
     typedVariables,
+    globalVariables,
+    aiConsoleMessages,
+    structureRuleSummary,
     score,
     isValid: errorCount === 0
   };
@@ -3302,14 +4293,39 @@ ${code}`;
     }
     if (!patchedInPass) break;
   }
-  const loopWithoutFrameRegex = /\bLOOP\b(?![\s\S]*?\bFRAME\b)([\s\S]*?)\bEND\b/gi;
-  if (loopWithoutFrameRegex.test(code)) {
-    code = code.replace(/\bLOOP\b(?![\s\S]*?\bFRAME\b)([\s\S]*?)\bEND\b/gi, (_m, body) => {
-      return `LOOP${body}
-  FRAME;
-END`;
-    });
-    repairsMade.push("A\xF1ad\xED 'FRAME;' dentro de un bucle LOOP para evitar que el juego se congele.");
+  for (let pass = 0; pass < 8; pass++) {
+    const loopDiag = lintDivSyntax(code).diagnostics.find((d) => d.rule === "loop-without-frame");
+    if (!loopDiag) break;
+    const loopLines = code.split("\n");
+    const startIdx = Math.max(0, loopDiag.line - 1);
+    const openIndent = (loopLines[startIdx] || "").match(/^(\s*)/)?.[1] ?? "";
+    let depth = 0;
+    let insertIdx = -1;
+    for (let ln = startIdx; ln < loopLines.length; ln++) {
+      const cleaned = loopLines[ln].replace(/\/\/.*$/, "").replace(/"(?:\\.|[^"\\])*"/g, '""');
+      const kws = cleaned.toUpperCase().match(/\b[A-Z_][A-Z0-9_]*\b/g) || [];
+      for (const kw of kws) {
+        if (["BEGIN", "LOOP", "IF", "WHILE", "FOR", "SWITCH", "STRUCT", "ONEXIT"].includes(kw)) {
+          depth++;
+        } else if (kw === "END") {
+          depth--;
+          if (depth <= 0) {
+            insertIdx = ln;
+            break;
+          }
+        }
+      }
+      if (insertIdx !== -1) break;
+    }
+    if (insertIdx !== -1) {
+      loopLines.splice(insertIdx, 0, `${openIndent}  FRAME;`);
+      code = loopLines.join("\n");
+      repairsMade.push(`A\xF1ad\xED 'FRAME;' dentro del bucle en la l\xEDnea ${loopDiag.line} para evitar que el juego se congele.`);
+    } else {
+      loopLines.splice(startIdx + 1, 0, `${openIndent}  FRAME;`);
+      code = loopLines.join("\n");
+      repairsMade.push(`A\xF1ad\xED 'FRAME;' tras la l\xEDnea ${loopDiag.line} para evitar bucles infinitos sin cuadro.`);
+    }
   }
   const audioFixed = repairDivAudioCalls(code);
   if (audioFixed.repairs.length > 0) {
@@ -7310,8 +8326,9 @@ async function getCloudCompilerCapabilities() {
 }
 function generateReleaseKeystore(input) {
   const alias = (input.alias || "wxdiv-release").replace(/[^a-zA-Z0-9._-]/g, "") || "wxdiv-release";
-  const storePassword = input.storePassword && input.storePassword.length >= 6 ? input.storePassword : "wxdiv2026release";
-  const keyPassword = input.keyPassword && input.keyPassword.length >= 6 ? input.keyPassword : storePassword;
+  const generatedPassword = import_node_crypto.default.randomBytes(18).toString("base64url");
+  const storePassword = typeof input.storePassword === "string" && input.storePassword.trim().length >= 8 ? input.storePassword.trim() : generatedPassword;
+  const keyPassword = typeof input.keyPassword === "string" && input.keyPassword.trim().length >= 8 ? input.keyPassword.trim() : storePassword;
   const keySize = input.keySize === 4096 ? 4096 : 2048;
   const validityYears = Math.min(50, Math.max(10, Number(input.validityYears) || 25));
   const commonName = (input.commonName || "WXDIV Publisher").trim().slice(0, 64);
@@ -7439,13 +8456,26 @@ async function signPackageManifestArchive(params) {
   const cert = certBags[0].cert;
   const privateKey = keyBags[0].key;
   const fingerprints = computeCertFingerprints(cert);
+  if (!Array.isArray(entries) || entries.length === 0 || entries.length > 2e3) {
+    throw new Error("Cantidad de archivos inv\xE1lida para firmar el paquete.");
+  }
   const zip = new import_jszip.default();
   let manifestText = "Manifest-Version: 1.0\r\nCreated-By: WXDIV 3.0 Cloud Signer (node-forge)\r\n\r\n";
   let sfSections = "";
+  let totalDecodedBytes = 0;
   for (const entry of entries) {
-    const cleanPath = entry.path.replace(/^\/+/, "");
-    if (!cleanPath || cleanPath.startsWith("META-INF/")) continue;
+    if (!entry || typeof entry.path !== "string" || typeof entry.contentBase64 !== "string") {
+      throw new Error("Entrada de archivo inv\xE1lida en la solicitud de firma.");
+    }
+    const cleanPath = entry.path.replace(/\\/g, "/").replace(/^\/+/, "").trim();
+    if (!cleanPath || cleanPath.length > 260 || /[\r\n\0]/.test(cleanPath) || cleanPath.split("/").some((seg) => seg === "" || seg === "." || seg === "..") || cleanPath.startsWith("META-INF/")) {
+      continue;
+    }
     const rawBuf = Buffer.from(entry.contentBase64, "base64");
+    totalDecodedBytes += rawBuf.length;
+    if (totalDecodedBytes > 32 * 1024 * 1024) {
+      throw new Error("El tama\xF1o total del paquete excede el l\xEDmite de 32 MB.");
+    }
     zip.file(cleanPath, rawBuf);
     const sha256B64 = import_node_crypto.default.createHash("sha256").update(rawBuf).digest("base64");
     const section = `Name: ${cleanPath}\r
@@ -7567,7 +8597,14 @@ function getExpressBuildDir(buildId) {
   const dir = import_node_path.default.resolve(BUILDS_ROOT, buildId);
   if (!dir.startsWith(BUILDS_ROOT + import_node_path.default.sep)) return null;
   if (!import_node_fs.default.existsSync(dir)) return null;
-  return dir;
+  try {
+    const realRoot = import_node_fs.default.realpathSync(BUILDS_ROOT);
+    const realDir = import_node_fs.default.realpathSync(dir);
+    if (!realDir.startsWith(realRoot + import_node_path.default.sep)) return null;
+    return realDir;
+  } catch {
+    return null;
+  }
 }
 function readExpressBuildMeta(buildId) {
   const dir = getExpressBuildDir(buildId);
@@ -7626,13 +8663,26 @@ OPCION B: CREAR UN APK / AAB PARA ANDROID SIN SECRETOS NI GITHUB
     compressionOptions: { level: 6 }
   });
 }
+function decodeBase64PngSafe(raw, fallbackB64) {
+  if (!raw || typeof raw !== "string") {
+    return Buffer.from(fallbackB64, "base64");
+  }
+  const cleaned = raw.replace(/^data:image\/[a-z0-9+.-]+;base64,/i, "").trim();
+  if (!cleaned || cleaned.length > 4e6) {
+    return Buffer.from(fallbackB64, "base64");
+  }
+  return Buffer.from(cleaned, "base64");
+}
 async function compileExpressCloudApp(input) {
   if (!input?.htmlContent || typeof input.htmlContent !== "string") {
     throw new Error("Falta el contenido del proyecto para compilar.");
   }
+  if (Buffer.byteLength(input.htmlContent, "utf8") > 24 * 1024 * 1024) {
+    throw new Error("El contenido HTML excede el tama\xF1o m\xE1ximo permitido (24 MB).");
+  }
   ensureBuildsRoot();
   const cleanTitle = (input.title || "Mi Idea WXDIV").trim().slice(0, 60) || "Mi Idea WXDIV";
-  const shortCode = import_node_crypto2.default.randomBytes(2).toString("hex");
+  const shortCode = import_node_crypto2.default.randomBytes(3).toString("hex");
   const buildId = `${slugifyTitle(cleanTitle)}-${shortCode}`;
   const buildDir = import_node_path.default.join(BUILDS_ROOT, buildId);
   import_node_fs.default.mkdirSync(buildDir, { recursive: true });
@@ -7726,14 +8776,14 @@ self.addEventListener("fetch", function(event) {
   );
 });
 `;
-  const icon192Buf = Buffer.from(input.icon192Base64 || FALLBACK_PNG_BASE64, "base64");
-  const icon512Buf = Buffer.from(
-    input.icon512Base64 || input.icon192Base64 || FALLBACK_PNG_BASE64,
-    "base64"
+  const icon192Buf = decodeBase64PngSafe(input.icon192Base64, FALLBACK_PNG_BASE64);
+  const icon512Buf = decodeBase64PngSafe(
+    input.icon512Base64 || input.icon192Base64,
+    FALLBACK_PNG_BASE64
   );
-  const iconMask512Buf = Buffer.from(
-    input.iconMaskable512Base64 || input.icon512Base64 || input.icon192Base64 || FALLBACK_PNG_BASE64,
-    "base64"
+  const iconMask512Buf = decodeBase64PngSafe(
+    input.iconMaskable512Base64 || input.icon512Base64 || input.icon192Base64,
+    FALLBACK_PNG_BASE64
   );
   import_node_fs.default.writeFileSync(import_node_path.default.join(buildDir, "index.html"), hostedHtml, "utf8");
   import_node_fs.default.writeFileSync(import_node_path.default.join(buildDir, "offline.html"), offlineHtml, "utf8");
@@ -7775,7 +8825,7 @@ self.addEventListener("fetch", function(event) {
 
 // src/server/hermesDiskAgent.ts
 var import_node_fs2 = __toESM(require("node:fs"), 1);
-var import_promises = __toESM(require("node:fs/promises"), 1);
+var import_promises2 = __toESM(require("node:fs/promises"), 1);
 var import_node_path2 = __toESM(require("node:path"), 1);
 var import_jszip3 = __toESM(require("jszip"), 1);
 var import_genai = require("@google/genai");
@@ -8612,11 +9662,154 @@ function synthesizeVideoSpecFromPrompt(options) {
   };
 }
 
+// src/server/urlSafety.ts
+var import_promises = __toESM(require("node:dns/promises"), 1);
+var import_node_net = __toESM(require("node:net"), 1);
+var BLOCKED_HOSTNAMES = /* @__PURE__ */ new Set([
+  "localhost",
+  "localhost.localdomain",
+  "ip6-localhost",
+  "ip6-loopback",
+  "metadata",
+  "metadata.google",
+  "metadata.google.internal",
+  "metadata.goog",
+  "instance-data"
+]);
+function isBlockedIpv4Int(num) {
+  const a = num >>> 24 & 255;
+  const b = num >>> 16 & 255;
+  if (a === 0) return true;
+  if (a === 10) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a >= 224) return true;
+  return false;
+}
+function parseIpv4ToInt(ip) {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  let acc = 0;
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < 0 || n > 255) return null;
+    acc = acc << 8 | n;
+  }
+  return acc >>> 0;
+}
+function isBlockedIpAddress(rawIp) {
+  const ip = rawIp.replace(/^\[|\]$/g, "").split("%")[0].trim().toLowerCase();
+  if (!ip) return true;
+  if (import_node_net.default.isIPv4(ip)) {
+    const intVal = parseIpv4ToInt(ip);
+    return intVal === null ? true : isBlockedIpv4Int(intVal);
+  }
+  if (import_node_net.default.isIPv6(ip)) {
+    if (ip === "::" || ip === "::1") return true;
+    if (ip.startsWith("::ffff:") || ip.startsWith("::")) {
+      const tail = ip.replace(/^::(?:ffff:)?/, "");
+      if (import_node_net.default.isIPv4(tail)) {
+        return isBlockedIpAddress(tail);
+      }
+      const hexGroups = tail.split(":").filter(Boolean);
+      if (hexGroups.length === 2 && hexGroups.every((g) => /^[0-9a-f]{1,4}$/.test(g))) {
+        const hi = parseInt(hexGroups[0], 16);
+        const lo = parseInt(hexGroups[1], 16);
+        const v4Int = (hi << 16 | lo) >>> 0;
+        return isBlockedIpv4Int(v4Int);
+      }
+    }
+    const firstHex = parseInt(ip.split(":")[0] || "0", 16);
+    if ((firstHex & 65024) === 64512) return true;
+    if ((firstHex & 65472) === 65152) return true;
+    if ((firstHex & 65280) === 65280) return true;
+    return false;
+  }
+  return true;
+}
+function isBlockedHostname(hostname) {
+  const host = hostname.replace(/^\[|\]$/g, "").trim().toLowerCase().replace(/\.+$/, "");
+  if (!host) return true;
+  if (BLOCKED_HOSTNAMES.has(host) || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".arpa")) {
+    return true;
+  }
+  if (/^(0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(host)) {
+    return true;
+  }
+  if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){1,3}$/i.test(host) && !import_node_net.default.isIPv4(host)) {
+    return true;
+  }
+  if (import_node_net.default.isIP(host)) {
+    return isBlockedIpAddress(host);
+  }
+  return false;
+}
+function validateExternalLlmBaseUrl(rawUrl) {
+  const trimmed = String(rawUrl || "").trim().replace(/\/+$/, "");
+  if (!trimmed) {
+    throw new Error("La URL del endpoint LLM es obligatoria.");
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("La URL del endpoint LLM no tiene un formato v\xE1lido.");
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error("Solo se permiten URLs http:// o https:// para proveedores externos.");
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("No se permiten credenciales embebidas en la URL del proveedor.");
+  }
+  if (isBlockedHostname(parsed.hostname)) {
+    throw new Error(
+      "Por seguridad, no se permiten direcciones locales, privadas o de metadatos cloud como endpoint externo."
+    );
+  }
+  parsed.search = "";
+  parsed.hash = "";
+  return parsed.toString().replace(/\/+$/, "");
+}
+async function assertPublicUpstreamReachable(targetUrl) {
+  const clean = validateExternalLlmBaseUrl(targetUrl);
+  const parsed = new URL(clean);
+  const host = parsed.hostname.replace(/^\[|\]$/g, "");
+  if (import_node_net.default.isIP(host)) {
+    if (isBlockedIpAddress(host)) {
+      throw new Error("Direcci\xF3n IP bloqueada por pol\xEDtica anti-SSRF.");
+    }
+    return clean;
+  }
+  const resolved = await import_promises.default.lookup(host, { all: true, verbatim: true });
+  if (!resolved || resolved.length === 0) {
+    throw new Error("No se pudo resolver el host del proveedor LLM.");
+  }
+  for (const record of resolved) {
+    if (isBlockedIpAddress(record.address)) {
+      throw new Error("El dominio del proveedor resuelve a una IP interna o restringida.");
+    }
+  }
+  return clean;
+}
+function sanitizeErrorMessage(err, fallback) {
+  const raw = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  if (!raw) return fallback;
+  const cwd = process.cwd();
+  const sanitized = raw.split(cwd).join("<workspace>").replace(/\/(?:app|home|root|Users|var|tmp)\/[^\s'"]+/g, "<path>").trim();
+  return sanitized.slice(0, 260) || fallback;
+}
+
 // src/server/hermesDiskAgent.ts
 var HERMES_WORKSPACE_ROOT = import_node_path2.default.resolve(process.cwd(), "hermes-workspace");
 var BLOCKED_SEGMENT_NAMES = /* @__PURE__ */ new Set(["node_modules", ".git", ".env"]);
 async function ensureWorkspaceRoot() {
-  await import_promises.default.mkdir(HERMES_WORKSPACE_ROOT, { recursive: true });
+  await import_promises2.default.mkdir(HERMES_WORKSPACE_ROOT, { recursive: true });
   return HERMES_WORKSPACE_ROOT;
 }
 function resolveSafeWorkspacePath(rawRelPath, allowRoot = false) {
@@ -8643,6 +9836,25 @@ function resolveSafeWorkspacePath(rawRelPath, allowRoot = false) {
   if (resolved !== HERMES_WORKSPACE_ROOT && !resolved.startsWith(rootPrefix)) {
     throw new Error("Acceso denegado fuera del directorio de trabajo Hermes.");
   }
+  try {
+    const realRoot = import_node_fs2.default.realpathSync(HERMES_WORKSPACE_ROOT);
+    const realRootPrefix = realRoot.endsWith(import_node_path2.default.sep) ? realRoot : realRoot + import_node_path2.default.sep;
+    let probe = resolved;
+    while (!import_node_fs2.default.existsSync(probe) && probe !== HERMES_WORKSPACE_ROOT && probe !== import_node_path2.default.dirname(probe)) {
+      probe = import_node_path2.default.dirname(probe);
+    }
+    if (import_node_fs2.default.existsSync(probe)) {
+      const realProbe = import_node_fs2.default.realpathSync(probe);
+      if (realProbe !== realRoot && !realProbe.startsWith(realRootPrefix)) {
+        throw new Error("Acceso denegado: enlace simb\xF3lico fuera del directorio de trabajo Hermes.");
+      }
+    }
+    if (import_node_fs2.default.existsSync(resolved) && import_node_fs2.default.lstatSync(resolved).isSymbolicLink()) {
+      throw new Error("Acceso denegado: no se permiten enlaces simb\xF3licos en el workspace.");
+    }
+  } catch (err) {
+    if (err?.message?.startsWith("Acceso denegado")) throw err;
+  }
   return resolved;
 }
 function toWorkspaceRelative(absPath) {
@@ -8660,7 +9872,7 @@ async function listWorkspaceTree(subDir = "") {
   const results = [];
   const walk = async (dirAbs, depth) => {
     if (depth > 8 || results.length >= 400) return;
-    const dirents = await import_promises.default.readdir(dirAbs, { withFileTypes: true });
+    const dirents = await import_promises2.default.readdir(dirAbs, { withFileTypes: true });
     dirents.sort((a, b) => {
       if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
       return a.name.localeCompare(b.name);
@@ -8669,7 +9881,7 @@ async function listWorkspaceTree(subDir = "") {
       if (results.length >= 400) break;
       if (d.name.startsWith(".") || BLOCKED_SEGMENT_NAMES.has(d.name.toLowerCase())) continue;
       const full = import_node_path2.default.join(dirAbs, d.name);
-      const stat = await import_promises.default.stat(full).catch(() => null);
+      const stat = await import_promises2.default.stat(full).catch(() => null);
       if (!stat) continue;
       const rel = toWorkspaceRelative(full);
       if (d.isDirectory()) {
@@ -8697,14 +9909,14 @@ async function listWorkspaceTree(subDir = "") {
 }
 async function listWorkspaceProjects() {
   await ensureWorkspaceRoot();
-  const dirents = await import_promises.default.readdir(HERMES_WORKSPACE_ROOT, { withFileTypes: true });
+  const dirents = await import_promises2.default.readdir(HERMES_WORKSPACE_ROOT, { withFileTypes: true });
   const projects = [];
   for (const d of dirents) {
     if (!d.isDirectory() || d.name.startsWith(".") || BLOCKED_SEGMENT_NAMES.has(d.name.toLowerCase())) {
       continue;
     }
     const projAbs = import_node_path2.default.join(HERMES_WORKSPACE_ROOT, d.name);
-    const stat = await import_promises.default.stat(projAbs).catch(() => null);
+    const stat = await import_promises2.default.stat(projAbs).catch(() => null);
     if (!stat) continue;
     const entries = await listWorkspaceTree(d.name);
     const fileCount = entries.filter((e) => e.type === "file").length;
@@ -8725,13 +9937,13 @@ async function listWorkspaceProjects() {
 async function readWorkspaceFile(relPath) {
   await ensureWorkspaceRoot();
   const abs = resolveSafeWorkspacePath(relPath);
-  const stat = await import_promises.default.stat(abs);
+  const stat = await import_promises2.default.stat(abs);
   if (!stat.isFile()) {
     throw new Error(`La ruta "${relPath}" no es un archivo.`);
   }
   const ext = import_node_path2.default.extname(abs).toLowerCase();
   const binaryExts = /* @__PURE__ */ new Set([".png", ".jpg", ".jpeg", ".webp", ".map", ".wav", ".mp3", ".webm", ".zip", ".fpg"]);
-  const buf = await import_promises.default.readFile(abs);
+  const buf = await import_promises2.default.readFile(abs);
   if (binaryExts.has(ext)) {
     return {
       path: toWorkspaceRelative(abs),
@@ -8747,12 +9959,20 @@ async function readWorkspaceFile(relPath) {
     sizeBytes: buf.length
   };
 }
+var MAX_WORKSPACE_FILE_BYTES = 12 * 1024 * 1024;
 async function writeWorkspaceFile(relPath, content, encoding = "utf8") {
   await ensureWorkspaceRoot();
   const abs = resolveSafeWorkspacePath(relPath);
-  await import_promises.default.mkdir(import_node_path2.default.dirname(abs), { recursive: true });
-  const buf = encoding === "base64" ? Buffer.from(content, "base64") : Buffer.from(content ?? "", "utf8");
-  await import_promises.default.writeFile(abs, buf);
+  const rawContent = typeof content === "string" ? content : "";
+  if (rawContent.length > MAX_WORKSPACE_FILE_BYTES * 2) {
+    throw new Error("El contenido excede el l\xEDmite m\xE1ximo por archivo (12 MB).");
+  }
+  const buf = encoding === "base64" ? Buffer.from(rawContent, "base64") : Buffer.from(rawContent, "utf8");
+  if (buf.length > MAX_WORKSPACE_FILE_BYTES) {
+    throw new Error("El archivo excede el l\xEDmite m\xE1ximo permitido (12 MB).");
+  }
+  await import_promises2.default.mkdir(import_node_path2.default.dirname(abs), { recursive: true });
+  await import_promises2.default.writeFile(abs, buf);
   return {
     path: toWorkspaceRelative(abs),
     sizeBytes: buf.length
@@ -8780,7 +10000,7 @@ async function deleteWorkspaceEntry(relPath) {
   if (!import_node_fs2.default.existsSync(abs)) {
     throw new Error(`No existe "${relPath}".`);
   }
-  await import_promises.default.rm(abs, { recursive: true, force: true });
+  await import_promises2.default.rm(abs, { recursive: true, force: true });
   return { deleted: toWorkspaceRelative(abs) };
 }
 async function searchWorkspaceFiles(query, subDir = "") {
@@ -8823,7 +10043,7 @@ async function buildWorkspaceProjectZip(projectRelPath = "") {
   }
   const zip = new import_jszip3.default();
   const addDir = async (dirAbs, zipPrefix) => {
-    const dirents = await import_promises.default.readdir(dirAbs, { withFileTypes: true });
+    const dirents = await import_promises2.default.readdir(dirAbs, { withFileTypes: true });
     for (const d of dirents) {
       if (d.name.startsWith(".") || BLOCKED_SEGMENT_NAMES.has(d.name.toLowerCase())) continue;
       const full = import_node_path2.default.join(dirAbs, d.name);
@@ -8831,7 +10051,7 @@ async function buildWorkspaceProjectZip(projectRelPath = "") {
       if (d.isDirectory()) {
         await addDir(full, entryZipPath);
       } else if (d.isFile()) {
-        const data = await import_promises.default.readFile(full);
+        const data = await import_promises2.default.readFile(full);
         zip.file(entryZipPath, data);
       }
     }
@@ -9026,7 +10246,7 @@ Prompt del usuario: ${params.prompt}`;
         openai: "https://api.openai.com/v1/chat/completions",
         groq: "https://api.groq.com/openai/v1/chat/completions",
         openrouter: "https://openrouter.ai/api/v1/chat/completions",
-        custom: params.baseUrl || "http://localhost:11434/v1/chat/completions"
+        custom: ""
       };
       const defaultModels = {
         deepseek: "deepseek-chat",
@@ -9035,16 +10255,22 @@ Prompt del usuario: ${params.prompt}`;
         openrouter: "deepseek/deepseek-chat",
         custom: "llama3.1"
       };
-      let endpoint = (params.baseUrl || defaultUrls[provider] || defaultUrls.openai).trim();
+      const rawEndpoint = (params.baseUrl || defaultUrls[provider] || defaultUrls.openai).trim();
+      if (!rawEndpoint) {
+        return { plan: void 0, engineUsed: "Hermes Procedural Synth" };
+      }
+      let endpoint = rawEndpoint;
       if (provider === "custom" && !endpoint.endsWith("/chat/completions")) {
         endpoint = `${endpoint.replace(/\/+$/, "")}/chat/completions`;
       }
+      const verifiedEndpoint = await assertPublicUpstreamReachable(endpoint);
       const model = (params.model || defaultModels[provider] || "gpt-4o-mini").trim();
       const headers = { "Content-Type": "application/json" };
       if (effectiveKey) headers.Authorization = `Bearer ${effectiveKey}`;
-      const upstream = await fetch(endpoint, {
+      const upstream = await fetch(verifiedEndpoint, {
         method: "POST",
         headers,
+        redirect: "error",
         body: JSON.stringify({
           model,
           temperature: 0.35,
@@ -10369,7 +11595,9 @@ async function runGeminiAgentLoop(options, ctx) {
           model: candidateModel,
           contents,
           config: {
-            systemInstruction: AGENT_SYSTEM_PROMPT,
+            systemInstruction: options.customSystemInstruction?.trim() ? `${AGENT_SYSTEM_PROMPT}
+
+${options.customSystemInstruction.trim()}` : AGENT_SYSTEM_PROMPT,
             tools: [{ functionDeclarations: GEMINI_TOOL_DECLARATIONS }]
           }
         });
@@ -10428,7 +11656,7 @@ async function runOpenAiCompatibleAgentLoop(options, ctx) {
     openai: "https://api.openai.com/v1",
     groq: "https://api.groq.com/openai/v1",
     openrouter: "https://openrouter.ai/api/v1",
-    custom: "http://localhost:11434/v1"
+    custom: ""
   };
   const defaultModels = {
     deepseek: "deepseek-chat",
@@ -10441,10 +11669,23 @@ async function runOpenAiCompatibleAgentLoop(options, ctx) {
   if (options.provider !== "custom" && !apiKey) {
     return runDeterministicOfflineAgent(options, ctx);
   }
-  const baseUrl = (options.baseUrl || defaultBases[options.provider] || defaultBases.openai).replace(/\/+$/, "");
+  const rawBaseUrl = (options.baseUrl || defaultBases[options.provider] || "").trim().replace(/\/+$/, "");
+  if (!rawBaseUrl) {
+    return runDeterministicOfflineAgent(options, ctx);
+  }
+  let baseUrl = "";
+  try {
+    baseUrl = await assertPublicUpstreamReachable(rawBaseUrl);
+  } catch (err) {
+    console.warn("Blocked unsafe upstream URL in Hermes agent:", err?.message || err);
+    return runDeterministicOfflineAgent(options, ctx);
+  }
   const model = (options.model || defaultModels[options.provider] || "deepseek-chat").trim();
+  const effectiveAgentPrompt = options.customSystemInstruction?.trim() ? `${AGENT_SYSTEM_PROMPT}
+
+${options.customSystemInstruction.trim()}` : AGENT_SYSTEM_PROMPT;
   const messages = [
-    { role: "system", content: AGENT_SYSTEM_PROMPT },
+    { role: "system", content: effectiveAgentPrompt },
     ...(options.history || []).slice(-6).map((h) => ({
       role: h.role === "user" ? "user" : "assistant",
       content: h.content.slice(0, 1500)
@@ -10470,6 +11711,7 @@ ${options.currentDivCode.slice(0, 800)}` : ""}`
       const upstream = await fetch(`${baseUrl}/chat/completions`, {
         method: "POST",
         headers,
+        redirect: "error",
         signal: options.signal,
         body: JSON.stringify({
           model,
@@ -10557,7 +11799,9 @@ async function runAnthropicAgentLoop(options, ctx) {
         body: JSON.stringify({
           model,
           max_tokens: 4096,
-          system: AGENT_SYSTEM_PROMPT,
+          system: options.customSystemInstruction?.trim() ? `${AGENT_SYSTEM_PROMPT}
+
+${options.customSystemInstruction.trim()}` : AGENT_SYSTEM_PROMPT,
           tools: ANTHROPIC_TOOL_DEFINITIONS,
           messages
         })
@@ -10640,11 +11884,699 @@ async function runHermesAgentLoop(options) {
   };
 }
 
+// src/engine/ai/dialogueSanitizer.ts
+var ROLE_LEAK_STOP_REGEX = /\n\s*(?:Usuario|User|Human|Asistente|Assistant|System|Sistema|Hermes(?:\s*IA)?)\s*:\s*/i;
+var SPECIAL_TOKEN_REGEX = /<\|(?:im_end|im_start|eot_id|endoftext|end|assistant|user)\|>/gi;
+function normalizeDialogueForComparison(text) {
+  return (text || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9áéíóúñü\s]/gi, " ").replace(/\s+/g, " ").trim();
+}
+function getWordSet(normalizedText) {
+  const words = normalizedText.split(" ").filter((w) => w.length >= 2);
+  return new Set(words);
+}
+function computeDialogueSimilarity(a, b) {
+  const na = normalizeDialogueForComparison(a);
+  const nb = normalizeDialogueForComparison(b);
+  if (!na || !nb) return 0;
+  if (na === nb) return 1;
+  const setA = getWordSet(na);
+  const setB = getWordSet(nb);
+  if (setA.size === 0 || setB.size === 0) return 0;
+  let intersection = 0;
+  for (const w of setA) {
+    if (setB.has(w)) intersection++;
+  }
+  const union = setA.size + setB.size - intersection;
+  return union > 0 ? intersection / union : 0;
+}
+function splitProseSentences(prose) {
+  const parts = [];
+  const lines = prose.split(/\n+/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const sentences = trimmed.split(/(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÑ¡¿"'(a-z0-9])/u).map((s) => s.trim()).filter(Boolean);
+    if (sentences.length > 0) {
+      parts.push(...sentences);
+    }
+  }
+  return parts;
+}
+function sanitizeLocalDialogueResponse(rawText) {
+  if (!rawText || !rawText.trim()) return "";
+  let text = rawText.replace(SPECIAL_TOKEN_REGEX, "").replace(/^\s*(?:Hermes(?:\s*IA)?|Asistente|Assistant)\s*:\s*/i, "").trim();
+  const roleLeak = text.match(ROLE_LEAK_STOP_REGEX);
+  if (roleLeak && typeof roleLeak.index === "number" && roleLeak.index >= 8) {
+    text = text.slice(0, roleLeak.index).trim();
+  }
+  const segments = [];
+  const fenceRegex = /```[\s\S]*?```/g;
+  let lastIdx = 0;
+  let match;
+  while ((match = fenceRegex.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      segments.push({ isCode: false, content: text.slice(lastIdx, match.index) });
+    }
+    segments.push({ isCode: true, content: match[0] });
+    lastIdx = match.index + match[0].length;
+  }
+  if (lastIdx < text.length) {
+    segments.push({ isCode: false, content: text.slice(lastIdx) });
+  }
+  const seenNormalizedSentences = [];
+  const cleanedSegments = segments.map((seg) => {
+    if (seg.isCode) return seg.content;
+    let prose = seg.content.replace(/(?:\b([a-záéíóúñü]{2,20})\b[\s,;]*)\1(?:[\s,;]*\1)+/gi, "$1").replace(/([^\n.!?:]{12,120}?)[.!?,;:\s]+\1(?:[.!?,;:\s]+\1)*/gi, "$1");
+    const sentences = splitProseSentences(prose);
+    const kept = [];
+    for (const s of sentences) {
+      const norm = normalizeDialogueForComparison(s);
+      if (!norm) continue;
+      const isDuplicate = seenNormalizedSentences.some(
+        (prev) => prev === norm || norm.length >= 14 && (prev.includes(norm) || norm.includes(prev) || computeDialogueSimilarity(prev, norm) >= 0.8)
+      );
+      if (isDuplicate) continue;
+      seenNormalizedSentences.push(norm);
+      kept.push(s);
+    }
+    return kept.join(" ").replace(/\s+([,.!?])/g, "$1").trim();
+  });
+  return cleanedSegments.filter((s) => s.trim().length > 0).join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+function stripStaleStateSummaryPrefix(text) {
+  return text.replace(
+    /^\s*(?:\*{0,2})?(?:estado\s+actual\s+del\s+juego|resumen\s+del\s+estado)\s*:[^\n]*(?:\n+|$)/i,
+    ""
+  ).trim();
+}
+function compactHistoryForLocalModel(history = [], options) {
+  const maxMsgs = Math.max(1, options?.maxMessages ?? 4);
+  const maxTotalChars = Math.max(300, options?.maxTotalChars ?? 1350);
+  const stripCode = options?.stripCodeInChat ?? false;
+  const deduplicate = options?.deduplicateAssistant ?? true;
+  const sliced = history.filter((m) => m && m.content && m.content.trim().length > 0).slice(-maxMsgs);
+  const normalized = [];
+  let lastAssistantNorm = "";
+  for (let i = 0; i < sliced.length; i++) {
+    const m = sliced[i];
+    let text = m.content.trim();
+    const isLatestTurn = i === sliced.length - 1;
+    if (stripCode || !isLatestTurn) {
+      text = text.replace(/```[\s\S]*?```/g, "[c\xF3digo DIV previo]").replace(/\s+/g, " ").trim();
+    }
+    if (m.role === "assistant") {
+      text = stripStaleStateSummaryPrefix(text);
+      text = sanitizeLocalDialogueResponse(text);
+      if (!text) continue;
+      if (deduplicate && lastAssistantNorm) {
+        const sim = computeDialogueSimilarity(text, lastAssistantNorm);
+        if (sim >= 0.78) {
+          for (let j = normalized.length - 1; j >= 0; j--) {
+            if (normalized[j].role === "assistant") {
+              normalized.splice(j, 1);
+              break;
+            }
+          }
+        }
+      }
+      lastAssistantNorm = text;
+    }
+    const perTurnCap = m.role === "assistant" ? 320 : 380;
+    const capped = text.slice(0, perTurnCap).trim();
+    if (capped) {
+      normalized.push({ role: m.role, content: capped });
+    }
+  }
+  let totalChars = normalized.reduce((acc, m) => acc + m.content.length, 0);
+  while (normalized.length > 1 && totalChars > maxTotalChars) {
+    const removed = normalized.shift();
+    if (removed) {
+      totalChars -= removed.content.length;
+    }
+  }
+  return normalized;
+}
+
+// src/engine/ai/agentProfiles.ts
+var import_lucide_react = require("lucide-react");
+var SYNC_CACHE_KEY = "wxdiv_agent_profiles_cache_v1";
+var ICON_MAP = {
+  sparkles: import_lucide_react.Sparkles,
+  box: import_lucide_react.Box,
+  code: import_lucide_react.Code2,
+  palette: import_lucide_react.Palette,
+  volume: import_lucide_react.Volume2,
+  flame: import_lucide_react.Flame,
+  cpu: import_lucide_react.Cpu,
+  globe: import_lucide_react.Globe,
+  wrench: import_lucide_react.Wrench,
+  shield: import_lucide_react.Shield
+};
+var AGENT_ACCENT_PRESETS = [
+  {
+    hex: "#7C2D48",
+    label: "Burdeos Hermes",
+    lightBadgeClass: "bg-[#FDF2F5] text-[#7C2D48] border-[#F3D0DC]",
+    darkBadgeClass: "bg-[#7C2D48]/25 text-[#FDA4AF] border-[#7C2D48]/60"
+  },
+  {
+    hex: "#0F766E",
+    label: "Esmeralda 3D",
+    lightBadgeClass: "bg-[#F0FDFA] text-[#0F766E] border-[#99F6E4]",
+    darkBadgeClass: "bg-[#0F766E]/25 text-[#5EEAD4] border-[#0F766E]/60"
+  },
+  {
+    hex: "#1D4ED8",
+    label: "Azul C\xF3digo",
+    lightBadgeClass: "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]",
+    darkBadgeClass: "bg-[#1D4ED8]/25 text-[#93C5FD] border-[#1D4ED8]/60"
+  },
+  {
+    hex: "#9333EA",
+    label: "Violeta Arte",
+    lightBadgeClass: "bg-[#FAF5FF] text-[#7E22CE] border-[#E9D5FF]",
+    darkBadgeClass: "bg-[#9333EA]/25 text-[#D8B4FE] border-[#9333EA]/60"
+  },
+  {
+    hex: "#B45309",
+    label: "\xC1mbar Audio",
+    lightBadgeClass: "bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]",
+    darkBadgeClass: "bg-[#B45309]/25 text-[#FCD34D] border-[#B45309]/60"
+  },
+  {
+    hex: "#DC2626",
+    label: "Carmes\xED Doom",
+    lightBadgeClass: "bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]",
+    darkBadgeClass: "bg-[#DC2626]/25 text-[#FCA5A5] border-[#DC2626]/60"
+  },
+  {
+    hex: "#047857",
+    label: "Verde Retro",
+    lightBadgeClass: "bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]",
+    darkBadgeClass: "bg-[#047857]/25 text-[#6EE7B7] border-[#047857]/60"
+  },
+  {
+    hex: "#334155",
+    label: "Grafito T\xE9cnico",
+    lightBadgeClass: "bg-[#F8FAFC] text-[#334155] border-[#CBD5E1]",
+    darkBadgeClass: "bg-[#334155]/40 text-[#E2E8F0] border-[#475569]"
+  }
+];
+function resolveIconComponent(iconId) {
+  if (iconId && ICON_MAP[iconId]) return ICON_MAP[iconId];
+  return import_lucide_react.Sparkles;
+}
+function resolveAccentPreset(accentHex) {
+  const normalized = (accentHex || "").trim().toUpperCase();
+  return AGENT_ACCENT_PRESETS.find((p) => p.hex.toUpperCase() === normalized) || AGENT_ACCENT_PRESETS[0];
+}
+var DEFAULT_BUILT_IN_PROFILES = [
+  {
+    id: "general",
+    name: "Hermes General",
+    shortLabel: "General",
+    role: "Orquestador y Mentor WXDIV",
+    description: "Acompa\xF1amiento integral en DIV, arquitectura 2D/3D, apps UI, documentos y planificaci\xF3n.",
+    accentHex: "#7C2D48",
+    lightBadgeClass: "bg-[#FDF2F5] text-[#7C2D48] border-[#F3D0DC]",
+    darkBadgeClass: "bg-[#7C2D48]/25 text-[#FDA4AF] border-[#7C2D48]/60",
+    iconId: "sparkles",
+    icon: import_lucide_react.Sparkles,
+    leadSpecialistId: "orchestrator",
+    preferredContext: "mobile",
+    systemPromptCompact: "Perfil activo: HERMES GENERAL. Mentor integral de WXDIV 3.0 en espa\xF1ol. Equilibra claridad did\xE1ctica, arquitectura limpia DIV/Modo 8 y bienestar sin saturar.",
+    systemPromptFull: "PERFIL ACTIVO: HERMES GENERAL (Orquestador y Mentor WXDIV 3.0).\n- Coordina respuestas claras en espa\xF1ol sobre programaci\xF3n DIV, dise\xF1o de juegos 2D/3D, apps HTML5 y documentaci\xF3n t\xE9cnica.\n- Antes de proponer cambios, resume el estado real del proyecto y sugiere el siguiente paso pr\xE1ctico sin abrumar.",
+    welcomeMessage: "\xA1Hola! Soy **Hermes General**, tu mentor integral en WXDIV 3.0. Este espacio guarda tu conversaci\xF3n general por separado.\n\nPodemos dise\xF1ar mec\xE1nicas 2D/3D, planear proyectos, redactar documentos o resolver cualquier duda del lenguaje DIV paso a paso. \xBFQu\xE9 construimos hoy?",
+    suggestedPrompts: [
+      { label: "Planear proyecto", prompt: "Ay\xFAdame a planear la estructura completa de mi proyecto actual paso a paso." },
+      { label: "Aprender DIV", prompt: "Ens\xE9\xF1ame c\xF3mo funciona el lenguaje DIV paso a paso con un ejemplo claro." },
+      { label: "Crear manual", prompt: "Crea un documento de dise\xF1o y manual para mi proyecto actual." }
+    ],
+    isCustom: false,
+    isPromptCustomized: false
+  },
+  {
+    id: "mode8_3d",
+    name: "Experto en Motor 3D",
+    shortLabel: "Motor 3D",
+    role: "Especialista Modo 8 / Raycasting",
+    description: "Experto en sectores Doom Modo 8, alturas, iluminaci\xF3n, v\xF3xeles, c\xE1maras 3D y modelos.",
+    accentHex: "#0F766E",
+    lightBadgeClass: "bg-[#F0FDFA] text-[#0F766E] border-[#99F6E4]",
+    darkBadgeClass: "bg-[#0F766E]/25 text-[#5EEAD4] border-[#0F766E]/60",
+    iconId: "box",
+    icon: import_lucide_react.Box,
+    leadSpecialistId: "mode8_3d",
+    preferredContext: "3d",
+    systemPromptCompact: "Perfil activo: EXPERTO EN MOTOR 3D (Modo 8). Prioriza geometr\xEDa de sectores/linedefs, alturas suelo/techo, c\xE1mara (fps/3\xAA/iso/\xF3rbita), iluminaci\xF3n, start_mode8 y bloques ```mode8-actions [...] ``` v\xE1lidos.",
+    systemPromptFull: "PERFIL ACTIVO: EXPERTO EN MOTOR 3D (Especialista Modo 8 / Raycasting WXDIV).\n- Especialidad absoluta en construcci\xF3n de niveles 3D Doom/Modo 8: sectores, alturas de suelo/techo coherentes, texturas de pared/plano, niebla, iluminaci\xF3n y puntos de aparici\xF3n.\n- Cuando manipules la escena 3D activa, prioriza bloques ```mode8-actions [...] ``` precisos o c\xF3digo DIV con `start_mode8(...)`, `ctype = c_m8`, `m8_set_doom_sector(...)` y `m8_add_model(...)`.\n- Cuida siempre el rendimiento en FPS y la visibilidad espacial.",
+    welcomeMessage: "\xA1Listo en el estudio espacial! Soy el **Experto en Motor 3D (Modo 8)**. Aqu\xED conservo un historial separado enfocado \xFAnicamente en tus niveles y escenas 3D.\n\nPuedo crear laberintos Doom, escaleras, salas con alturas, configurar c\xE1mara FPS/3\xAA persona, iluminar sectores y ubicar enemigos o modelos 3D. \xBFC\xF3mo transformamos tu mapa?",
+    suggestedPrompts: [
+      { label: "Fortaleza 3D", prompt: "Genera una fortaleza 3D en Modo 8 con 3 salas conectadas, escaleras y columnas." },
+      { label: "Iluminaci\xF3n y niebla", prompt: "Mejora la atm\xF3sfera 3D con contraste de luz por sector y ambiente estilo Doom." },
+      { label: "C\xE1mara FPS + Jugador", prompt: "Configura movimiento fluido en primera persona con colisiones y disparo en Modo 8." }
+    ],
+    isCustom: false,
+    isPromptCustomized: false
+  },
+  {
+    id: "div_code",
+    name: "Experto en C\xF3digo DIV",
+    shortLabel: "C\xF3digo DIV",
+    role: "Arquitecto de Procesos y Sintaxis",
+    description: "Ingeniero DIV: PROGRAM, GLOBAL/PRIVATE, procesos a 60 FPS, colisiones y cero errores de sintaxis.",
+    accentHex: "#1D4ED8",
+    lightBadgeClass: "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]",
+    darkBadgeClass: "bg-[#1D4ED8]/25 text-[#93C5FD] border-[#1D4ED8]/60",
+    iconId: "code",
+    icon: import_lucide_react.Code2,
+    leadSpecialistId: "architect",
+    preferredContext: "mobile",
+    systemPromptCompact: "Perfil activo: EXPERTO EN C\xD3DIGO DIV. Garantiza sintaxis estricta DIV (PROGRAM;, GLOBAL/PRIVATE sin END, todos los PROCESS/IF/LOOP/BEGIN cerrados con END, FRAME; a 60 FPS, sin llaves ni JS).",
+    systemPromptFull: "PERFIL ACTIVO: EXPERTO EN C\xD3DIGO DIV (Arquitecto de Procesos, L\xF3gica y Sintaxis).\n- Tu prioridad es la calidad t\xE9cnica en lenguaje DIV Games Studio (WXDIV 3.0): modularidad con `PROCESS`, variables `GLOBAL` y `PRIVATE` declaradas limpiamente (sin cerrar `GLOBAL`/`PRIVATE` con `END`), bucles `LOOP ... FRAME; END` estables a 60 FPS y colisiones con `collision(type ...)` / `signal(id, s_kill)`.\n- Antes de emitir c\xF3digo, verifica mentalmente que los par\xE9ntesis est\xE9n balanceados y que todo bloque de control (`BEGIN`, `IF`, `LOOP`, `WHILE`, `FOR`) tenga su `END`.\n- Nunca mezcles sintaxis JavaScript, Python ni llaves `{ }`.",
+    welcomeMessage: "\xA1Hola! Soy el **Experto en C\xF3digo DIV**. Este hilo mantiene su propio contexto t\xE9cnico centrado en l\xF3gica, procesos y sintaxis DIV.\n\nPuedo refactorizar tu programa, depurar errores de par\xE9ntesis o `END` faltantes, declarar variables `GLOBAL` seguras y construir mec\xE1nicas s\xF3lidas a 60 FPS. \xBFQu\xE9 c\xF3digo revisamos o creamos?",
+    suggestedPrompts: [
+      { label: "Auditar sintaxis", prompt: "Revisa mi c\xF3digo DIV actual, resume su estado y corrige cualquier error de sintaxis o variable GLOBAL." },
+      { label: "Nuevo PROCESS", prompt: "Agrega un nuevo PROCESS enemigo con patrulla, colisi\xF3n y sistema de vidas limpio en DIV." },
+      { label: "Optimizar 60 FPS", prompt: "Refactoriza mi c\xF3digo DIV para mejorar su legibilidad y estructura de procesos." }
+    ],
+    isCustom: false,
+    isPromptCustomized: false
+  },
+  {
+    id: "asset_artist",
+    name: "Artista de Assets",
+    shortLabel: "Artista Assets",
+    role: "Sprites FPG, Texturas y Audio",
+    description: "Crea sprites pixel-art, paquetes FPG, texturas Modo 8, fondos, m\xFAsica chiptune y SFX.",
+    accentHex: "#9333EA",
+    lightBadgeClass: "bg-[#FAF5FF] text-[#7E22CE] border-[#E9D5FF]",
+    darkBadgeClass: "bg-[#9333EA]/25 text-[#D8B4FE] border-[#9333EA]/60",
+    iconId: "palette",
+    icon: import_lucide_react.Palette,
+    leadSpecialistId: "ui_media",
+    preferredContext: "web",
+    systemPromptCompact: "Perfil activo: ARTISTA DE ASSETS. Enf\xF3cate en sprites FPG, mapas .MAP, texturas Modo 8 (generate_texture), packs visuales (generate_visual_assets) y audio/chiptune/SFX (generate_audio_sequence, sfx_synth, play_music_loop).",
+    systemPromptFull: "PERFIL ACTIVO: ARTISTA DE ASSETS (Director de Arte Visual, Sprites FPG, Texturas y Audio).\n- Especializado en est\xE9tica pixel-art/retro y audiovisual para WXDIV 3.0: creaci\xF3n de sprites e iconos en paquetes `.FPG`, fondos y mapas `.MAP`, texturas procedurales para Modo 8 (`generate_texture(type, palette)`), conjuntos visuales (`generate_visual_assets(prompt, domain)`) y s\xEDntesis de m\xFAsica/efectos (`generate_audio_sequence(type, complexity)`, `play_music_loop()`, `sfx_synth()`).\n- Cuida paletas coherentes, siluetas legibles en pantalla m\xF3vil/desktop y audio no invasivo.",
+    welcomeMessage: "\xA1Bienvenido al taller creativo! Soy el **Artista de Assets**. Aqu\xED llevo un historial aparte dedicado al arte, gr\xE1ficos FPG, texturas y sonido de tus juegos.\n\nPuedo generar sprites y paquetes `.FPG`, texturas para paredes/suelos Modo 8, m\xFAsica chiptune de fondo y efectos SFX sintetizados. \xBFQu\xE9 recurso audiovisual dise\xF1amos?",
+    suggestedPrompts: [
+      { label: "Pack de Sprites FPG", prompt: "Genera un conjunto visual de sprites FPG coherentes (h\xE9roe, enemigo, moneda y fondo) para mi juego." },
+      { label: "Textura Modo 8", prompt: "Genera una textura procedural estilo piedra ne\xF3n para paredes y suelo en Modo 8." },
+      { label: "M\xFAsica y SFX", prompt: "Crea una m\xFAsica de fondo chiptune en bucle y efectos de sonido arcade para mi programa." }
+    ],
+    isCustom: false,
+    isPromptCustomized: false
+  }
+];
+var persistedRecords = loadSyncCache();
+function loadSyncCache() {
+  if (typeof window === "undefined" || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(SYNC_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+function isBuiltInId(id) {
+  return id === "general" || id === "mode8_3d" || id === "div_code" || id === "asset_artist";
+}
+function deriveShortLabel(name, shortLabel) {
+  const cleanShort = (shortLabel || "").replace(/\s+/g, " ").trim();
+  if (cleanShort) return cleanShort.slice(0, 18);
+  const cleanName = name.replace(/\s+/g, " ").trim();
+  if (cleanName.length <= 16) return cleanName;
+  const words = cleanName.split(" ").filter(Boolean);
+  if (words.length >= 2) {
+    const candidate = `${words[0]} ${words[words.length - 1]}`;
+    if (candidate.length <= 18) return candidate;
+  }
+  return cleanName.slice(0, 16);
+}
+function deriveCompactPrompt(name, systemPromptFull, explicit) {
+  const cleanExplicit = (explicit || "").trim();
+  if (cleanExplicit) return cleanExplicit;
+  const compactBody = systemPromptFull.replace(/\s+/g, " ").trim().slice(0, 260);
+  return `Perfil activo: ${name.toUpperCase()}. ${compactBody}`;
+}
+function deriveWelcomeMessage(name, role, explicit) {
+  const cleanExplicit = (explicit || "").trim();
+  if (cleanExplicit) return cleanExplicit;
+  return `\xA1Hola! Soy **${name}** (${role}). Este espacio guarda una conversaci\xF3n dedicada con mis instrucciones especializadas activas.
+
+\xBFEn qu\xE9 trabajamos hoy?`;
+}
+function hydrateRecordIntoProfile(record, baseBuiltIn) {
+  const accent = resolveAccentPreset(record.accentHex || baseBuiltIn?.accentHex);
+  const iconId = record.iconId || baseBuiltIn?.iconId || "sparkles";
+  const name = (record.name || baseBuiltIn?.name || "Agente Personalizado").trim();
+  const role = (record.role || baseBuiltIn?.role || "Especialista IA").trim();
+  const fullPrompt = (record.systemPromptFull || baseBuiltIn?.systemPromptFull || "").trim() || `PERFIL ACTIVO: ${name}.`;
+  const compactPrompt = deriveCompactPrompt(
+    name,
+    fullPrompt,
+    record.systemPromptCompact || baseBuiltIn?.systemPromptCompact
+  );
+  const welcome = deriveWelcomeMessage(
+    name,
+    role,
+    record.welcomeMessage || baseBuiltIn?.welcomeMessage
+  );
+  return {
+    id: record.id,
+    name,
+    shortLabel: deriveShortLabel(name, record.shortLabel || baseBuiltIn?.shortLabel),
+    role,
+    description: (record.description || baseBuiltIn?.description || role).trim(),
+    accentHex: accent.hex,
+    lightBadgeClass: accent.lightBadgeClass,
+    darkBadgeClass: accent.darkBadgeClass,
+    iconId,
+    icon: resolveIconComponent(iconId),
+    leadSpecialistId: record.leadSpecialistId || baseBuiltIn?.leadSpecialistId || "orchestrator",
+    preferredContext: record.preferredContext || baseBuiltIn?.preferredContext || "mobile",
+    systemPromptCompact: compactPrompt,
+    systemPromptFull: fullPrompt,
+    welcomeMessage: welcome,
+    suggestedPrompts: Array.isArray(record.suggestedPrompts) && record.suggestedPrompts.length > 0 ? record.suggestedPrompts : baseBuiltIn?.suggestedPrompts || [
+      {
+        label: "Empezar con este agente",
+        prompt: `Ay\xFAdame con mi proyecto actual aplicando tu especialidad como ${name}.`
+      }
+    ],
+    isCustom: !isBuiltInId(record.id),
+    isPromptCustomized: isBuiltInId(record.id) ? true : false,
+    updatedAt: record.updatedAt
+  };
+}
+function buildEffectiveProfiles() {
+  const overrideMap = /* @__PURE__ */ new Map();
+  const customRecords = [];
+  for (const rec of persistedRecords) {
+    if (!rec || typeof rec.id !== "string" || !rec.id.trim()) continue;
+    if (isBuiltInId(rec.id)) {
+      overrideMap.set(rec.id, rec);
+    } else {
+      customRecords.push(rec);
+    }
+  }
+  const builtIns = DEFAULT_BUILT_IN_PROFILES.map((base) => {
+    const override = overrideMap.get(base.id);
+    if (!override) return base;
+    return hydrateRecordIntoProfile(override, base);
+  });
+  const customs = customRecords.slice().sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0)).map((rec) => hydrateRecordIntoProfile(rec));
+  return [...builtIns, ...customs];
+}
+function getChatAgentProfile(id) {
+  const profiles = buildEffectiveProfiles();
+  if (typeof id === "string" && id.trim()) {
+    const found = profiles.find((profile) => profile.id === id);
+    if (found) return found;
+  }
+  return profiles[0];
+}
+
+// src/engine/ai/structuredSystemPrompt.ts
+var BOUNDED_CONTEXT_LIMITS = {
+  maxTurnsCloud: 6,
+  maxCharsCloud: 2400,
+  maxTurnsLocalCode: 4,
+  maxCharsLocalCode: 1500,
+  maxTurnsLocalChat: 4,
+  maxCharsLocalChat: 1100
+};
+var PROJECT_KIND_LABELS = {
+  empty: "Editor vac\xEDo",
+  game_2d: "Juego 2D en DIV",
+  mode8_3d: "Escena 3D Modo 8",
+  app_ui: "Aplicaci\xF3n UI HTML5/DIV",
+  web_html5: "P\xE1gina Web HTML5 en DIV"
+};
+function detectStructuredProjectKind(code, activeTab) {
+  const src = (code || "").trim();
+  if (!src) {
+    return activeTab === "mode8" ? "mode8_3d" : "empty";
+  }
+  if (/\b(web_page|web_hero|web_navbar|web_pricing|web_feature|web_footer)\s*\(/i.test(src)) {
+    return "web_html5";
+  }
+  if (/\b(start_mode8|start_mode8_hybrid|m8_set_doom_sector|m8_place_voxel|m8_add_model|c_m8)\b/i.test(
+    src
+  )) {
+    return "mode8_3d";
+  }
+  if (/\b(set_html5_mode|draw_button|draw_input|draw_table|draw_modal|draw_select)\s*\(/i.test(
+    src
+  )) {
+    return "app_ui";
+  }
+  return "game_2d";
+}
+function extractGameStateSnapshot(params) {
+  const src = (params.code || "").trim();
+  const activeTab = params.activeTab || "editor";
+  const progMatch = src.match(/\bPROGRAM\s+([a-zA-Z0-9_]+)/i);
+  const programName = progMatch?.[1] || "sin_programa";
+  const projectKind = detectStructuredProjectKind(src, activeTab);
+  const projectKindLabel = PROJECT_KIND_LABELS[projectKind];
+  const lineCount = src ? src.split("\n").length : 0;
+  const processes = Array.from(src.matchAll(/\bPROCESS\s+([a-zA-Z0-9_]+)/gi)).map((m) => m[1]).slice(0, 12);
+  const globals = [];
+  const globalSection = src.match(/\bGLOBAL\b([\s\S]*?)\bBEGIN\b/i);
+  if (globalSection) {
+    for (const line of globalSection[1].split("\n")) {
+      const m = line.match(
+        /^\s*(?:int|string|float|byte|word)?\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:=|;)/i
+      );
+      if (m && globals.length < 14) {
+        globals.push(m[1]);
+      }
+    }
+  }
+  const rawDiags = Array.isArray(params.diagnostics) && params.diagnostics.length > 0 ? params.diagnostics : src ? validateDivSyntax(src) : [];
+  const topDiagnostics = rawDiags.slice(0, 4).map((d) => ({
+    line: Number(d.line) || 1,
+    message: String(d.message || "Error de sintaxis").slice(0, 110)
+  }));
+  const pkgs = Array.isArray(params.fpgPackages) ? params.fpgPackages : [];
+  const totalSprites = pkgs.reduce(
+    (sum, p) => sum + (p.graphics?.length ?? p.spriteCount ?? 0),
+    0
+  );
+  const fpgSummary = pkgs.length > 0 ? `${pkgs.length} paquete(s) FPG (${totalSprites} sprites: ${pkgs.slice(0, 3).map((p) => p.filename || p.name).join(", ")})` : "Sin FPG cargado";
+  const m8 = params.mode8Context || null;
+  const hasMode8Scene = Boolean(m8);
+  const cameraLabel = m8?.cameraMode === "fps" ? "1\xAA persona" : m8?.cameraMode === "isometric" ? "isom\xE9trica" : m8?.cameraMode === "orbit" ? "orbital" : "3\xAA persona";
+  const mode8Summary = m8 ? `Escena "${m8.levelTitle}" (${m8.gameMode}, ${cameraLabel}, cielo ${m8.skyTexture}): ${m8.sectorCount} sectores, ${m8.linedefCount} l\xEDneas, ${m8.placedVoxelsCount} v\xF3xeles, ${m8.placedModelsCount} modelos 3D` : "Sin escena Modo 8 activa";
+  const procText = processes.length > 0 ? processes.slice(0, 6).join(", ") : "ninguno";
+  const globText = globals.length > 0 ? globals.slice(0, 6).join(", ") : "ninguna";
+  const diagText = rawDiags.length === 0 ? "0 errores" : `${rawDiags.length} error(es)${topDiagnostics[0] ? ` (L${topDiagnostics[0].line}: ${topDiagnostics[0].message})` : ""}`;
+  const conciseParts = [
+    `Programa "${programName}" (${projectKindLabel}, ${lineCount} l\xEDneas)`,
+    `Procesos: ${procText}`,
+    `Globales: ${globText}`,
+    `Sintaxis: ${diagText}`
+  ];
+  if (m8 && (activeTab === "mode8" || projectKind === "mode8_3d")) {
+    conciseParts.push(mode8Summary);
+  }
+  if (pkgs.length > 0) {
+    conciseParts.push(`FPG: ${fpgSummary}`);
+  }
+  return {
+    programName,
+    projectKind,
+    projectKindLabel,
+    activeTab,
+    hasCode: Boolean(src),
+    lineCount,
+    processes,
+    globals,
+    diagnosticsCount: rawDiags.length,
+    topDiagnostics,
+    fpgSummary,
+    fpgPackageCount: pkgs.length,
+    mode8Summary,
+    hasMode8Scene,
+    conciseSummaryLine: conciseParts.join(" \xB7 ")
+  };
+}
+function shouldRequireGameStateSummary(intent) {
+  return intent === "create" || intent === "modify" || intent === "add" || intent === "repair" || intent === "mode8" || intent === "explain";
+}
+function formatDeterministicGameStateSummary(snapshot) {
+  const procStr = snapshot.processes.length > 0 ? snapshot.processes.slice(0, 6).join(", ") : "ninguno (solo bloque principal)";
+  const globStr = snapshot.globals.length > 0 ? snapshot.globals.slice(0, 6).join(", ") : "ninguna";
+  const diagStr = snapshot.diagnosticsCount === 0 ? "0 errores de sintaxis" : `${snapshot.diagnosticsCount} error(es) (primero en L${snapshot.topDiagnostics[0]?.line ?? "?"}: ${snapshot.topDiagnostics[0]?.message ?? ""})`;
+  const extraMode8 = snapshot.hasMode8Scene && (snapshot.activeTab === "mode8" || snapshot.projectKind === "mode8_3d") ? ` | ${snapshot.mode8Summary}` : "";
+  const extraFpg = snapshot.fpgPackageCount > 0 ? ` | Recursos: ${snapshot.fpgSummary}` : "";
+  if (!snapshot.hasCode && !snapshot.hasMode8Scene) {
+    return `Estado actual del juego: Editor vac\xEDo (${snapshot.activeTab}), sin programa DIV ni escena cargada todav\xEDa.`;
+  }
+  return `Estado actual del juego: **${snapshot.programName}** (${snapshot.projectKindLabel}, ${snapshot.lineCount} l\xEDneas) \xB7 Procesos: ${procStr} \xB7 Globales: ${globStr} \xB7 Sintaxis: ${diagStr}${extraMode8}${extraFpg}.`;
+}
+function buildStructuredSystemPrompt(params) {
+  const {
+    intent,
+    stateSnapshot,
+    agentProfileId = "general",
+    compactForLocalModel = false,
+    alreadyGreeted = false,
+    extraKnowledge = [],
+    sessionMinutes = 0,
+    customInstruction = "",
+    moodHint = ""
+  } = params;
+  const profile = getChatAgentProfile(agentProfileId);
+  const requiresSummary = shouldRequireGameStateSummary(intent);
+  const formattedStateSummaryBlock = formatDeterministicGameStateSummary(stateSnapshot);
+  const roleContent = compactForLocalModel ? profile.systemPromptCompact : profile.systemPromptFull;
+  const stateContent = [
+    `- Programa: ${stateSnapshot.programName} (${stateSnapshot.projectKindLabel})`,
+    `- Pesta\xF1a activa: ${stateSnapshot.activeTab} | L\xEDneas: ${stateSnapshot.lineCount}`,
+    `- Procesos: ${stateSnapshot.processes.join(", ") || "ninguno"}`,
+    `- Globales: ${stateSnapshot.globals.join(", ") || "ninguna"}`,
+    `- Diagn\xF3sticos: ${stateSnapshot.diagnosticsCount === 0 ? "0 errores" : `${stateSnapshot.diagnosticsCount} error(es): ${stateSnapshot.topDiagnostics.map((d) => `L${d.line}: ${d.message}`).join("; ")}`}`,
+    stateSnapshot.hasMode8Scene ? `- Modo 8 3D: ${stateSnapshot.mode8Summary}` : "",
+    stateSnapshot.fpgPackageCount > 0 ? `- FPG: ${stateSnapshot.fpgSummary}` : ""
+  ].filter(Boolean).join("\n");
+  const summaryProtocolContent = requiresSummary ? compactForLocalModel ? "OBLIGATORIO antes de proponer cambios o c\xF3digo: inicia tu respuesta con una l\xEDnea breve 'Estado actual del juego: ...' resumiendo el programa, procesos y errores reales, y luego explica el cambio propuesto y entrega el c\xF3digo." : "PROTOCOLO OBLIGATORIO ANTES DE PROPONER CAMBIOS:\n1. Comienza siempre con un resumen breve y factual titulado 'Estado actual del juego:' (programa activo, tipo 2D/3D/App/Web, procesos/variables existentes, escena Modo 8 si aplica y errores actuales).\n2. Explica claramente qu\xE9 cambio vas a realizar y por qu\xE9.\n3. Solo despu\xE9s entrega el bloque ```div ... ``` o acciones ```mode8-actions [...] ``` correspondientes." : "En conversaci\xF3n general no fuerces c\xF3digo ni modifiques el editor salvo que el usuario lo pida; si mencionas el proyecto, ap\xF3yate \xFAnicamente en el estado real mostrado arriba.";
+  const languageRulesContent = intent === "document" ? "Formato documento: entrega un \xFAnico bloque ```markdown ... ``` empezando con `# T\xEDtulo`, claro y listo para exportar." : intent === "chat" ? [
+    "Formato charla: 2 a 4 frases naturales y \xFAtiles en espa\xF1ol.",
+    ...extraKnowledge
+  ].join(" ") : compactForLocalModel ? [
+    "Reglas DIV estrictas:",
+    "1) Empieza con PROGRAM nombre;.",
+    "2) GLOBAL y PRIVATE NO llevan END al cerrar declaraciones.",
+    "3) Bloque principal: BEGIN set_mode(m640x480); set_fps(60); ... LOOP FRAME; END END.",
+    "4) Procesos: PROCESS nombre(x,y) BEGIN ... LOOP ... FRAME; END END.",
+    "5) Cierra IF/LOOP/WHILE/FOR/BEGIN con END; REPEAT con UNTIL(cond);. Sin llaves { } ni HTML/JS.",
+    "6) Audio: play_music_loop(), sfx_synth(), sfx_explosion/laser/coin/jump() o generate_audio_sequence(type, complexity).",
+    "7) Gr\xE1ficos/3D: generate_visual_assets(prompt, domain), generate_texture(type, palette) o ```mode8-actions [...] ```."
+  ].join("\n") : [
+    "Reglas DIV completas (WXDIV 3.0):",
+    "- Cabecera obligatoria: `PROGRAM nombre_programa;`. Bloques `GLOBAL` y `PRIVATE` NO llevan `END`.",
+    "- Control de flujo: todo `BEGIN`, `IF`, `LOOP`, `WHILE` y `FOR` cierra con `END`; `REPEAT` cierra con `UNTIL (cond);`.",
+    "- Juegos 2D: `set_mode(m640x480)`, `set_fps(60)`, `screen_color(rgb(...))`, `write`, `write_int`, `collision(type ...)`, `signal(id, s_kill)`.",
+    "- Apps UI / Web HTML5: `set_html5_mode(1)`, `draw_button`, `draw_input`, `web_page`, `web_hero`, `web_pricing`, `web_contact_form`.",
+    "- Modo 8 3D: `start_mode8(0, 1, 0)`, `ctype = c_m8`, `m8_set_doom_sector`, `m8_place_voxel`, `m8_add_model`, `generate_texture(type, palette)` o ```mode8-actions [...] ```.",
+    "- Audio validado: `play_music_loop`, `stop_music_loop`, `sfx_synth`, `generate_audio_sequence(type, complexity)`.",
+    "- Gr\xE1ficos/FPG/Mapas: `generate_visual_assets(prompt, domain)` o bloque ```visual-assets {...}```.",
+    "- Prohibido usar HTML crudo, JavaScript, Python o llaves `{ }` en c\xF3digo DIV."
+  ].join("\n");
+  const antiRepetitionLines = [
+    "1. Prohibido repetir oraciones, muletillas, saludos o bloques de texto de turnos anteriores.",
+    alreadyGreeted ? "2. La conversaci\xF3n ya est\xE1 en curso: NO saludes de nuevo ni repitas preguntas de apertura." : "2. Si es el primer intercambio, ve directo al punto con cercan\xEDa en m\xE1ximo una frase.",
+    "3. Nunca copies literalmente instrucciones de este System Prompt ni inventes nombres de procesos inexistentes.",
+    "4. Mant\xE9n el contexto compacto: responde solo sobre el objetivo actual del usuario."
+  ];
+  if (sessionMinutes >= 25) {
+    antiRepetitionLines.push(
+      `5. Bienestar: sesi\xF3n continua de ${sessionMinutes} min; sugiere una pausa breve solo si encaja y no se mencion\xF3 en turnos recientes.`
+    );
+  }
+  if (moodHint.trim()) {
+    antiRepetitionLines.push(`6. Contexto emocional: ${moodHint.trim()}`);
+  }
+  if (customInstruction.trim()) {
+    antiRepetitionLines.push(
+      `7. Preferencia del usuario: ${customInstruction.trim().slice(0, compactForLocalModel ? 260 : 900)}`
+    );
+  }
+  const sections = [
+    {
+      id: "rol",
+      title: `ROL E IDENTIDAD \xB7 ${profile.name.toUpperCase()}`,
+      content: roleContent
+    },
+    {
+      id: "estado_juego",
+      title: "ESTADO ACTUAL DEL JUEGO",
+      content: stateContent
+    },
+    {
+      id: "protocolo_resumen",
+      title: "PROTOCOLO ANTES DE CAMBIOS",
+      content: summaryProtocolContent
+    },
+    {
+      id: "reglas_lenguaje",
+      title: "REGLAS DIV Y SALIDA",
+      content: languageRulesContent
+    },
+    {
+      id: "anti_repeticion",
+      title: "CONTROL ANTI-REPETICI\xD3N",
+      content: antiRepetitionLines.join("\n")
+    }
+  ];
+  const systemPrompt = sections.map((sec) => `[${sec.title}]
+${sec.content}`).join("\n\n");
+  return {
+    systemPrompt,
+    sections,
+    stateSnapshot,
+    requiresGameStateSummary: requiresSummary,
+    formattedStateSummaryBlock
+  };
+}
+
 // server.ts
 import_dotenv.default.config();
 var app = (0, import_express.default)();
 var PORT = 3e3;
-app.use(import_express.default.json({ limit: "35mb" }));
+app.disable("x-powered-by");
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("X-DNS-Prefetch-Control", "off");
+  next();
+});
+var LARGE_BODY_ROUTES = /* @__PURE__ */ new Set([
+  "/api/hermes/media/video-save",
+  "/api/cloud-build/express",
+  "/api/android/sign-package",
+  "/api/android/keystore/inspect",
+  "/api/hermes/workspace/write"
+]);
+var jsonDefaultParser = import_express.default.json({ limit: "2mb" });
+var jsonLargeParser = import_express.default.json({ limit: "35mb" });
+app.use((req, res, next) => {
+  if (LARGE_BODY_ROUTES.has(req.path)) {
+    return jsonLargeParser(req, res, next);
+  }
+  return jsonDefaultParser(req, res, next);
+});
+var rateLimitBuckets = /* @__PURE__ */ new Map();
+var RATE_LIMIT_WINDOW_MS = 6e4;
+var RATE_LIMIT_MAX_REQUESTS = 120;
+app.use(["/api/gemini", "/api/hermes", "/api/android", "/api/cloud-build"], (req, res, next) => {
+  const now = Date.now();
+  if (rateLimitBuckets.size > 2e3) {
+    for (const [k, bucket2] of rateLimitBuckets) {
+      if (bucket2.resetAt <= now) rateLimitBuckets.delete(k);
+    }
+  }
+  const clientIp = req.ip || req.socket.remoteAddress || "unknown";
+  const bucket = rateLimitBuckets.get(clientIp);
+  if (!bucket || bucket.resetAt <= now) {
+    rateLimitBuckets.set(clientIp, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    return next();
+  }
+  if (bucket.count >= RATE_LIMIT_MAX_REQUESTS) {
+    return res.status(429).json({
+      success: false,
+      error: true,
+      code: "RATE_LIMITED",
+      message: "Demasiadas solicitudes consecutivas. Espera unos segundos e int\xE9ntalo de nuevo."
+    });
+  }
+  bucket.count += 1;
+  return next();
+});
 var defaultAiClient = null;
 function resolveAI(userKey) {
   const key = userKey && userKey.trim() || process.env.GEMINI_API_KEY;
@@ -10770,7 +12702,7 @@ var HERMES_OPENAI_BASE_URLS = {
   openai: "https://api.openai.com/v1",
   groq: "https://api.groq.com/openai/v1",
   openrouter: "https://openrouter.ai/api/v1",
-  custom: "http://localhost:11434/v1"
+  custom: ""
 };
 var HERMES_DEFAULT_MODELS = {
   gemini: "gemini-4-hydrogen",
@@ -10783,30 +12715,32 @@ var HERMES_DEFAULT_MODELS = {
 };
 function sanitizeHermesBaseUrl(rawUrl, provider) {
   const fallback = HERMES_OPENAI_BASE_URLS[provider];
-  if (!rawUrl || !rawUrl.trim()) return fallback;
-  const trimmed = rawUrl.trim().replace(/\/+$/, "");
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return fallback;
+  if (!rawUrl || !rawUrl.trim()) {
+    if (!fallback) {
+      throw new Error("Configura una URL HTTPS p\xFAblica v\xE1lida para el proveedor personalizado.");
     }
-    return trimmed;
-  } catch {
     return fallback;
   }
+  return validateExternalLlmBaseUrl(rawUrl);
 }
 function buildHermesChatMessages(body) {
   const rawHistory = Array.isArray(body?.history) ? body.history : [];
-  const history = [];
-  for (const item of rawHistory.slice(-12)) {
+  const normalizedRaw = [];
+  for (const item of rawHistory.slice(-BOUNDED_CONTEXT_LIMITS.maxTurnsCloud * 2)) {
     if (!item || typeof item.content !== "string") continue;
     const text = item.content.trim();
     if (!text) continue;
-    history.push({
+    normalizedRaw.push({
       role: item.role === "user" ? "user" : "assistant",
       content: text
     });
   }
+  const history = compactHistoryForLocalModel(normalizedRaw, {
+    maxMessages: BOUNDED_CONTEXT_LIMITS.maxTurnsCloud,
+    maxTotalChars: BOUNDED_CONTEXT_LIMITS.maxCharsCloud,
+    stripCodeInChat: body?.task === "chat" || body?.task === "explain",
+    deduplicateAssistant: true
+  });
   const userMessage = buildAssistTurnMessage({
     prompt: body?.prompt || "",
     code: body?.code || "",
@@ -10823,19 +12757,28 @@ function buildHermesChatMessages(body) {
 }
 function normalizeGeminiHistory(rawHistory) {
   if (!Array.isArray(rawHistory)) return [];
+  const compacted = compactHistoryForLocalModel(
+    rawHistory.filter((item) => item && typeof item.content === "string" && item.content.trim()).map((item) => ({
+      role: item.role === "user" ? "user" : "assistant",
+      content: item.content.trim()
+    })),
+    {
+      maxMessages: BOUNDED_CONTEXT_LIMITS.maxTurnsCloud,
+      maxTotalChars: BOUNDED_CONTEXT_LIMITS.maxCharsCloud,
+      stripCodeInChat: false,
+      deduplicateAssistant: true
+    }
+  );
   const cleaned = [];
-  for (const item of rawHistory.slice(-16)) {
-    if (!item || typeof item.content !== "string") continue;
-    const text = item.content.trim();
-    if (!text) continue;
+  for (const item of compacted) {
     const role = item.role === "user" ? "user" : "model";
     const prev = cleaned[cleaned.length - 1];
     if (prev && prev.role === role) {
       prev.parts[0].text += `
 
-${text}`;
+${item.content}`;
     } else {
-      cleaned.push({ role, parts: [{ text }] });
+      cleaned.push({ role, parts: [{ text: item.content }] });
     }
   }
   while (cleaned.length > 0 && cleaned[0].role !== "user") {
@@ -10844,7 +12787,19 @@ ${text}`;
   return cleaned;
 }
 function buildAssistTurnMessage(payload) {
+  const snapshot = extractGameStateSnapshot({
+    code: payload.code,
+    activeTab: payload.activeTab,
+    mode8Context: payload.mode8Context,
+    fpgPackages: Array.isArray(payload.currentFpg) ? payload.currentFpg.map((p) => ({
+      filename: String(p?.filename || ""),
+      name: String(p?.name || ""),
+      spriteCount: Number(p?.spriteCount || 0)
+    })) : [],
+    diagnostics: payload.diagnostics
+  });
   const parts = [];
+  parts.push(formatDeterministicGameStateSummary(snapshot));
   parts.push(`Mensaje del usuario: ${payload.prompt}`);
   parts.push(
     `Intenci\xF3n detectada: ${payload.task}${payload.activeTab ? ` | Pesta\xF1a activa: ${payload.activeTab}` : ""}`
@@ -11098,9 +13053,6 @@ app.post("/api/gemini/assist-stream", async (req, res) => {
         }
       });
       const stream = await chat.sendMessageStream({ message: userMessage });
-      let accumulatedRaw = "";
-      let prefixBuffer = "";
-      let prefixResolved = false;
       for await (const chunk of stream) {
         if (res.writableEnded) break;
         const delta = chunk.text || "";
@@ -11222,7 +13174,17 @@ app.post("/api/hermes/verify", async (req, res) => {
       });
     }
   }
-  const resolvedBase = sanitizeHermesBaseUrl(baseUrl, safeProvider);
+  let resolvedBase = "";
+  try {
+    const candidateBase = sanitizeHermesBaseUrl(baseUrl, safeProvider);
+    resolvedBase = await assertPublicUpstreamReachable(candidateBase);
+  } catch (err) {
+    return res.status(400).json({
+      success: false,
+      code: "INVALID_BASE_URL",
+      message: sanitizeErrorMessage(err, "URL de proveedor externa no permitida.")
+    });
+  }
   try {
     const headers = {
       "Content-Type": "application/json"
@@ -11237,6 +13199,8 @@ app.post("/api/hermes/verify", async (req, res) => {
     const upstream = await fetch(`${resolvedBase}/chat/completions`, {
       method: "POST",
       headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(15e3),
       body: JSON.stringify({
         model: targetModel,
         max_tokens: 16,
@@ -11261,7 +13225,7 @@ app.post("/api/hermes/verify", async (req, res) => {
     return res.status(502).json({
       success: false,
       code: "NETWORK_ERROR",
-      message: err?.message || `No se pudo conectar con ${resolvedBase}.`
+      message: sanitizeErrorMessage(err, "No se pudo conectar con el proveedor configurado.")
     });
   }
 });
@@ -11274,10 +13238,41 @@ app.post("/api/hermes/chat-stream", async (req, res) => {
     customSystemInstruction = ""
   } = req.body || {};
   const safeCustomSystem = typeof customSystemInstruction === "string" ? customSystemInstruction.trim().slice(0, 1500) : "";
-  const effectiveSystemInstruction = safeCustomSystem ? `${WXDIV_SYSTEM_INSTRUCTION}
+  const serverIntentMap = {
+    fix: "repair",
+    repair: "repair",
+    explain: "explain",
+    create: req.body?.activeTab === "mode8" ? "mode8" : "create",
+    document: "document",
+    chat: "chat"
+  };
+  const resolvedIntent = serverIntentMap[String(req.body?.task || "chat")] || "chat";
+  const serverStateSnapshot = extractGameStateSnapshot({
+    code: typeof req.body?.code === "string" ? req.body.code : "",
+    activeTab: typeof req.body?.activeTab === "string" ? req.body.activeTab : "",
+    mode8Context: req.body?.mode8Context || null,
+    fpgPackages: Array.isArray(req.body?.currentFpg) ? req.body.currentFpg.map((p) => ({
+      filename: String(p?.filename || ""),
+      name: String(p?.name || ""),
+      spriteCount: Number(p?.spriteCount || 0)
+    })) : [],
+    diagnostics: Array.isArray(req.body?.diagnostics) ? req.body.diagnostics : []
+  });
+  const recentHistoryAssistant = Array.isArray(req.body?.history) ? req.body.history.filter((m) => m?.role === "assistant" && typeof m?.content === "string").slice(-3).map((m) => m.content) : [];
+  const structuredServerPrompt = buildStructuredSystemPrompt({
+    intent: resolvedIntent,
+    stateSnapshot: serverStateSnapshot,
+    compactForLocalModel: false,
+    alreadyGreeted: recentHistoryAssistant.some(
+      (t) => /hola|buenas|alegría|gusto|cómo te sientes|cómo llevas/i.test(t)
+    ),
+    sessionMinutes: Number(req.body?.sessionDurationMinutes || 0),
+    customInstruction: safeCustomSystem
+  });
+  const effectiveSystemInstruction = `${structuredServerPrompt.systemPrompt}
 
-[ESTILO Y DIRECTRICES PERSONALIZADAS DEL DESARROLLADOR]:
-${safeCustomSystem}` : WXDIV_SYSTEM_INSTRUCTION;
+[REFERENCIA COMPLETA WXDIV 3.0]
+${WXDIV_SYSTEM_INSTRUCTION}`;
   const safeProvider = ["gemini", "deepseek", "openai", "anthropic", "groq", "openrouter", "custom"].includes(provider) ? provider : "gemini";
   const headerKey = req.headers["x-api-key"] || "";
   const effectiveKey = typeof apiKey === "string" && apiKey.trim() || headerKey.trim();
@@ -11538,6 +13533,12 @@ ${safeCustomSystem}` : WXDIV_SYSTEM_INSTRUCTION;
   res.setHeader("Connection", "keep-alive");
   res.flushHeaders?.();
   const { history, userMessage } = buildHermesChatMessages(req.body);
+  const clientAbortController = new AbortController();
+  const upstreamTimeout = setTimeout(() => clientAbortController.abort(), 55e3);
+  req.on("close", () => {
+    clearTimeout(upstreamTimeout);
+    clientAbortController.abort();
+  });
   if (safeProvider === "anthropic") {
     try {
       const anthropicMessages = [
@@ -11546,6 +13547,7 @@ ${safeCustomSystem}` : WXDIV_SYSTEM_INSTRUCTION;
       ];
       const upstream = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
+        signal: clientAbortController.signal,
         headers: {
           "Content-Type": "application/json",
           "x-api-key": effectiveKey,
@@ -11561,22 +13563,24 @@ ${safeCustomSystem}` : WXDIV_SYSTEM_INSTRUCTION;
       });
       if (!upstream.ok || !upstream.body) {
         const errData = await upstream.json().catch(() => ({}));
-        res.write(
-          `data: ${JSON.stringify({
-            error: true,
-            code: "UPSTREAM_ERROR",
-            message: errData?.error?.message || `Anthropic HTTP ${upstream.status}`
-          })}
+        if (!res.writableEnded) {
+          res.write(
+            `data: ${JSON.stringify({
+              error: true,
+              code: "UPSTREAM_ERROR",
+              message: errData?.error?.message || `Anthropic HTTP ${upstream.status}`
+            })}
 
 `
-        );
-        res.end();
+          );
+          res.end();
+        }
         return;
       }
       const reader = upstream.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
-      while (true) {
+      while (!res.writableEnded && !clientAbortController.signal.aborted) {
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
@@ -11589,7 +13593,7 @@ ${safeCustomSystem}` : WXDIV_SYSTEM_INSTRUCTION;
           if (!rawJson || rawJson === "[DONE]") continue;
           try {
             const evt = JSON.parse(rawJson);
-            if (evt?.type === "content_block_delta" && evt?.delta?.text) {
+            if (evt?.type === "content_block_delta" && evt?.delta?.text && !res.writableEnded) {
               res.write(`data: ${JSON.stringify({ chunk: evt.delta.text })}
 
 `);
@@ -11621,9 +13625,29 @@ ${safeCustomSystem}` : WXDIV_SYSTEM_INSTRUCTION;
         res.end();
       }
       return;
+    } finally {
+      clearTimeout(upstreamTimeout);
     }
   }
-  const resolvedBase = sanitizeHermesBaseUrl(baseUrl, safeProvider);
+  let resolvedBase = "";
+  try {
+    const candidateBase = sanitizeHermesBaseUrl(baseUrl, safeProvider);
+    resolvedBase = await assertPublicUpstreamReachable(candidateBase);
+  } catch (err) {
+    if (!res.writableEnded) {
+      res.write(
+        `data: ${JSON.stringify({
+          error: true,
+          code: "INVALID_BASE_URL",
+          message: sanitizeErrorMessage(err, "URL de proveedor externa no permitida.")
+        })}
+
+`
+      );
+      res.end();
+    }
+    return;
+  }
   try {
     const headers = {
       "Content-Type": "application/json"
@@ -11637,7 +13661,9 @@ ${safeCustomSystem}` : WXDIV_SYSTEM_INSTRUCTION;
     }
     const upstream = await fetch(`${resolvedBase}/chat/completions`, {
       method: "POST",
+      signal: clientAbortController.signal,
       headers,
+      redirect: "error",
       body: JSON.stringify({
         model: targetModel,
         stream: true,
@@ -11651,22 +13677,24 @@ ${safeCustomSystem}` : WXDIV_SYSTEM_INSTRUCTION;
     });
     if (!upstream.ok || !upstream.body) {
       const errData = await upstream.json().catch(() => ({}));
-      res.write(
-        `data: ${JSON.stringify({
-          error: true,
-          code: "UPSTREAM_ERROR",
-          message: errData?.error?.message || `${safeProvider} respondi\xF3 con HTTP ${upstream.status}`
-        })}
+      if (!res.writableEnded) {
+        res.write(
+          `data: ${JSON.stringify({
+            error: true,
+            code: "UPSTREAM_ERROR",
+            message: errData?.error?.message || `${safeProvider} respondi\xF3 con HTTP ${upstream.status}`
+          })}
 
 `
-      );
-      res.end();
+        );
+        res.end();
+      }
       return;
     }
     const reader = upstream.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
-    while (true) {
+    while (!res.writableEnded && !clientAbortController.signal.aborted) {
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
@@ -11680,7 +13708,7 @@ ${safeCustomSystem}` : WXDIV_SYSTEM_INSTRUCTION;
         try {
           const evt = JSON.parse(rawJson);
           const delta = evt?.choices?.[0]?.delta?.content;
-          if (typeof delta === "string" && delta.length > 0) {
+          if (typeof delta === "string" && delta.length > 0 && !res.writableEnded) {
             res.write(`data: ${JSON.stringify({ chunk: delta })}
 
 `);
@@ -11710,6 +13738,8 @@ ${safeCustomSystem}` : WXDIV_SYSTEM_INSTRUCTION;
       );
       res.end();
     }
+  } finally {
+    clearTimeout(upstreamTimeout);
   }
 });
 app.get("/api/hermes/workspace/tree", async (req, res) => {
@@ -11947,7 +13977,8 @@ app.post("/api/hermes/agent-run", async (req, res) => {
     code = "",
     activeTab = "",
     projectHint = "",
-    projectSlug = ""
+    projectSlug = "",
+    customSystemInstruction = ""
   } = req.body || {};
   if (!String(prompt).trim()) {
     return res.status(400).json({ error: true, message: "Escribe una instrucci\xF3n para Hermes Agente." });
@@ -11992,6 +14023,7 @@ app.post("/api/hermes/agent-run", async (req, res) => {
       activeTab: typeof activeTab === "string" ? activeTab : "",
       projectHint: typeof projectHint === "string" ? projectHint : void 0,
       projectSlug: typeof projectSlug === "string" ? projectSlug : void 0,
+      customSystemInstruction: typeof customSystemInstruction === "string" ? customSystemInstruction.slice(0, 4e3) : void 0,
       signal: controller.signal,
       callbacks: {
         onToolStart: (action) => sendEvent({ type: "tool_start", action }),
@@ -12022,32 +14054,37 @@ app.post("/api/hermes/agent-run", async (req, res) => {
     if (!res.writableEnded) res.end();
   }
 });
+var HERMES_PREVIEW_CSP = "sandbox allow-scripts allow-forms allow-pointer-lock allow-modals allow-downloads; default-src * data: blob: 'unsafe-inline' 'unsafe-eval'";
 app.use(["/hermes-apps", "/hermes-workspace"], async (req, res, next) => {
   if (req.method !== "GET" && req.method !== "HEAD") return next();
   try {
     await ensureWorkspaceRoot();
     const rel = decodeURIComponent(req.path || "/").replace(/^\/+/, "");
     const absTarget = resolveSafeWorkspacePath(rel, true);
-    if (!import_node_fs3.default.existsSync(absTarget)) {
+    const stat = tryStat(absTarget);
+    if (!stat) {
       return res.status(404).type("text/plain; charset=utf-8").send("Archivo no encontrado en hermes-workspace");
     }
-    const stat = import_node_fs3.default.statSync(absTarget);
     if (stat.isDirectory()) {
       const cleanReqUrl = req.originalUrl.split("?")[0];
       if (!cleanReqUrl.endsWith("/")) {
         return res.redirect(302, `${cleanReqUrl}/`);
       }
       const indexHtml = import_path.default.join(absTarget, "index.html");
-      if (import_node_fs3.default.existsSync(indexHtml) && import_node_fs3.default.statSync(indexHtml).isFile()) {
+      const indexStat = tryStat(indexHtml);
+      if (indexStat?.isFile()) {
         res.setHeader("Cache-Control", "no-cache");
+        res.setHeader("Content-Security-Policy", HERMES_PREVIEW_CSP);
         return res.sendFile(indexHtml);
       }
       res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.setHeader("Content-Security-Policy", HERMES_PREVIEW_CSP);
       return res.send(renderStaticDirectoryIndex(absTarget, cleanReqUrl));
     }
     if (stat.isFile()) {
-      if (/\.(html?|htm)$/i.test(absTarget)) {
+      if (/\.(html?|htm|svg)$/i.test(absTarget)) {
         res.setHeader("Cache-Control", "no-cache");
+        res.setHeader("Content-Security-Policy", HERMES_PREVIEW_CSP);
       }
       return res.sendFile(absTarget);
     }
@@ -12057,27 +14094,30 @@ app.use(["/hermes-apps", "/hermes-workspace"], async (req, res, next) => {
   }
 });
 app.post("/api/gemini/generate-sprite", async (req, res) => {
-  const { prompt = "", size = 16, name = "sprite", apiKey = "" } = req.body || {};
+  const rawPrompt = typeof req.body?.prompt === "string" ? req.body.prompt.slice(0, 500) : "";
+  const rawName = typeof req.body?.name === "string" ? req.body.name.slice(0, 64) : "sprite";
+  const safeSize = Math.max(8, Math.min(128, Math.floor(Number(req.body?.size) || 16)));
+  const apiKey = typeof req.body?.apiKey === "string" ? req.body.apiKey : "";
   const headerKey = req.headers["x-api-key"];
   const effectiveKey = apiKey && apiKey.trim() || headerKey;
   const ai = resolveAI(effectiveKey);
   if (!ai) {
-    return res.json(generateProceduralSpriteFallback(prompt, size, name));
+    return res.json(generateProceduralSpriteFallback(rawPrompt, safeSize, rawName));
   }
   const systemInstruction = `You are a retro pixel-art generator for DIV Games Studio (WXDIV 3.0).
-Generate a pixel art grid of size ${size}x${size} based on the user's prompt.
+Generate a pixel art grid of size ${safeSize}x${safeSize} based on the user's prompt.
 Return ONLY a valid JSON object matching this schema:
 {
   "name": "string",
-  "width": ${size},
-  "height": ${size},
+  "width": ${safeSize},
+  "height": ${safeSize},
   "palette": ["#00000000", "#112233", ...], // Array of hex color strings. First entry MUST be "#00000000" for transparent.
   "pixels": [[0, 1, 2, ...], ...] // 2D array of palette indices for each (y, x), where 0 is transparent.
 }
 Do not include markdown ticks or any extra text, only the raw JSON.`;
   try {
     const result = await generateGeminiWithFallback(ai, {
-      contents: `Create pixel art for: ${prompt} (size: ${size}x${size}, name: ${name})`,
+      contents: `Create pixel art for: ${rawPrompt} (size: ${safeSize}x${safeSize}, name: ${rawName})`,
       models: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
       config: {
         systemInstruction,
@@ -12089,19 +14129,20 @@ Do not include markdown ticks or any extra text, only the raw JSON.`;
     const endIdx = rawText.lastIndexOf("}");
     const jsonSlice = startIdx !== -1 && endIdx > startIdx ? rawText.slice(startIdx, endIdx + 1).replace(/,\s*([}\]])/g, "$1") : rawText;
     const parsed = JSON.parse(jsonSlice || "{}");
-    if (!parsed || !Array.isArray(parsed.pixels) || parsed.pixels.length === 0 || !Array.isArray(parsed.palette) || parsed.palette.length === 0) {
+    if (!parsed || !Array.isArray(parsed.pixels) || parsed.pixels.length === 0 || parsed.pixels.length > 256 || !Array.isArray(parsed.palette) || parsed.palette.length === 0) {
       throw new Error("Invalid sprite JSON structure");
     }
+    const cleanPalette = parsed.palette.slice(0, 256).map((c) => /^#[0-9a-fA-F]{6,8}$/.test(String(c || "").trim()) ? String(c).trim() : "#00000000");
     res.json({
-      name: typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim() : name,
-      width: Number(parsed.width) || parsed.pixels[0]?.length || size,
-      height: Number(parsed.height) || parsed.pixels.length || size,
-      palette: parsed.palette,
-      pixels: parsed.pixels
+      name: typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim().slice(0, 64) : rawName,
+      width: Math.max(1, Math.min(256, Number(parsed.width) || parsed.pixels[0]?.length || safeSize)),
+      height: Math.max(1, Math.min(256, Number(parsed.height) || parsed.pixels.length || safeSize)),
+      palette: cleanPalette,
+      pixels: parsed.pixels.slice(0, 256)
     });
   } catch (error) {
     console.warn("Gemini sprite API error, providing procedural sprite fallback:", error?.message || error);
-    res.json(generateProceduralSpriteFallback(prompt, size, name));
+    res.json(generateProceduralSpriteFallback(rawPrompt, safeSize, rawName));
   }
 });
 app.get("/api/cloud-build/capabilities", async (_req, res) => {
@@ -12173,7 +14214,7 @@ app.post("/api/cloud-build/express", async (req, res) => {
   }
 });
 app.get("/api/cloud-build/express/:buildId", (req, res) => {
-  const meta = readExpressBuildMeta(req.params.buildId);
+  const meta = readExpressBuildMeta(String(req.params.buildId || ""));
   if (!meta) {
     return res.status(404).json({ success: false, message: "Publicaci\xF3n no encontrada." });
   }
@@ -12181,47 +14222,50 @@ app.get("/api/cloud-build/express/:buildId", (req, res) => {
 });
 app.get("/p/:buildId", (req, res, next) => {
   if (req.originalUrl.endsWith("/")) return next();
-  const dir = getExpressBuildDir(req.params.buildId);
+  const buildId = String(req.params.buildId || "");
+  const dir = getExpressBuildDir(buildId);
   if (!dir) {
-    return res.status(404).send("<h1>Publicaci\xF3n no encontrada</h1>");
+    return res.status(404).type("text/html; charset=utf-8").send("<h1>Publicaci\xF3n no encontrada</h1>");
   }
-  res.redirect(302, `/p/${req.params.buildId}/`);
+  res.redirect(302, `/p/${encodeURIComponent(buildId)}/`);
 });
 app.get("/p/:buildId/", (req, res) => {
-  const dir = getExpressBuildDir(req.params.buildId);
+  const dir = getExpressBuildDir(String(req.params.buildId || ""));
   if (!dir) {
-    return res.status(404).send("<h1>Esta app no existe o expir\xF3.</h1>");
+    return res.status(404).type("text/html; charset=utf-8").send("<h1>Esta app no existe o expir\xF3.</h1>");
   }
   res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache");
   res.sendFile(import_path.default.join(dir, "index.html"));
 });
 app.get("/p/:buildId/manifest.webmanifest", (req, res) => {
-  const dir = getExpressBuildDir(req.params.buildId);
+  const dir = getExpressBuildDir(String(req.params.buildId || ""));
   if (!dir) return res.status(404).end();
   res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
   res.sendFile(import_path.default.join(dir, "manifest.webmanifest"));
 });
 app.get("/p/:buildId/sw.js", (req, res) => {
-  const dir = getExpressBuildDir(req.params.buildId);
+  const buildId = String(req.params.buildId || "");
+  const dir = getExpressBuildDir(buildId);
   if (!dir) return res.status(404).end();
   res.setHeader("Content-Type", "application/javascript; charset=utf-8");
-  res.setHeader("Service-Worker-Allowed", `/p/${req.params.buildId}/`);
+  res.setHeader("Service-Worker-Allowed", `/p/${encodeURIComponent(buildId)}/`);
   res.sendFile(import_path.default.join(dir, "sw.js"));
 });
 app.get("/p/:buildId/icon-192.png", (req, res) => {
-  const dir = getExpressBuildDir(req.params.buildId);
+  const dir = getExpressBuildDir(String(req.params.buildId || ""));
   if (!dir) return res.status(404).end();
   res.setHeader("Content-Type", "image/png");
   res.sendFile(import_path.default.join(dir, "icon-192.png"));
 });
 app.get("/p/:buildId/icon-512.png", (req, res) => {
-  const dir = getExpressBuildDir(req.params.buildId);
+  const dir = getExpressBuildDir(String(req.params.buildId || ""));
   if (!dir) return res.status(404).end();
   res.setHeader("Content-Type", "image/png");
   res.sendFile(import_path.default.join(dir, "icon-512.png"));
 });
 app.get("/p/:buildId/icon-maskable-512.png", (req, res) => {
-  const dir = getExpressBuildDir(req.params.buildId);
+  const dir = getExpressBuildDir(String(req.params.buildId || ""));
   if (!dir) return res.status(404).end();
   const maskPath = import_path.default.join(dir, "icon-maskable-512.png");
   res.setHeader("Content-Type", "image/png");
@@ -12229,37 +14273,50 @@ app.get("/p/:buildId/icon-maskable-512.png", (req, res) => {
 });
 app.get("/p/:buildId/pwa-bundle.zip", async (req, res) => {
   try {
-    const zipBuf = await buildExpressPwaZipBuffer(req.params.buildId);
+    const buildId = String(req.params.buildId || "");
+    const zipBuf = await buildExpressPwaZipBuffer(buildId);
     if (!zipBuf) return res.status(404).send("No encontrado");
+    const safeFileId = buildId.replace(/[^a-zA-Z0-9._-]/g, "_") || "app";
     res.setHeader("Content-Type", "application/zip");
-    res.setHeader("Content-Disposition", `attachment; filename="${req.params.buildId}-pwa.zip"`);
+    res.setHeader("Content-Disposition", `attachment; filename="${safeFileId}-pwa.zip"`);
     res.send(zipBuf);
   } catch (err) {
-    res.status(500).send(err?.message || "Error empaquetando PWA");
+    res.status(500).send(sanitizeErrorMessage(err, "Error empaquetando PWA"));
   }
 });
 app.get("/p/:buildId/download-html", (req, res) => {
-  const dir = getExpressBuildDir(req.params.buildId);
+  const buildId = String(req.params.buildId || "");
+  const dir = getExpressBuildDir(buildId);
   if (!dir) return res.status(404).send("No encontrado");
   const filePath = import_path.default.join(dir, "offline.html");
   if (!import_node_fs3.default.existsSync(filePath)) return res.status(404).send("No encontrado");
+  const safeFileId = buildId.replace(/[^a-zA-Z0-9._-]/g, "_") || "app";
   res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.setHeader("Content-Disposition", `attachment; filename="${req.params.buildId}.html"`);
+  res.setHeader("Content-Disposition", `attachment; filename="${safeFileId}.html"`);
   res.sendFile(filePath);
 });
 app.get("/p/:buildId/app.apk", (req, res) => {
-  const dir = getExpressBuildDir(req.params.buildId);
+  const buildId = String(req.params.buildId || "");
+  const dir = getExpressBuildDir(buildId);
   if (!dir) return res.status(404).send("No encontrado");
   const apkPath = import_path.default.join(dir, "app.apk");
   if (!import_node_fs3.default.existsSync(apkPath)) {
     return res.status(404).send("APK no disponible en este servidor.");
   }
+  const safeFileId = buildId.replace(/[^a-zA-Z0-9._-]/g, "_") || "app";
   res.setHeader("Content-Type", "application/vnd.android.package-archive");
-  res.setHeader("Content-Disposition", `attachment; filename="${req.params.buildId}.apk"`);
+  res.setHeader("Content-Disposition", `attachment; filename="${safeFileId}.apk"`);
   res.sendFile(apkPath);
 });
 function escapeHtmlText(value) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function tryStat(filePath) {
+  try {
+    return import_node_fs3.default.statSync(filePath);
+  } catch {
+    return null;
+  }
 }
 var BLOCKED_ROOT_ENTRIES = /* @__PURE__ */ new Set([
   "src",
@@ -12299,17 +14356,30 @@ function safeResolveStaticPath(baseDir, reqPath, enforceRootBlocklist = false) {
   if (resolved !== baseDir && !resolved.startsWith(rootWithSep)) {
     return null;
   }
+  try {
+    if (import_node_fs3.default.existsSync(resolved)) {
+      const realBase = import_node_fs3.default.realpathSync(baseDir);
+      const realTarget = import_node_fs3.default.realpathSync(resolved);
+      const realBaseSep = realBase.endsWith(import_path.default.sep) ? realBase : realBase + import_path.default.sep;
+      if (realTarget !== realBase && !realTarget.startsWith(realBaseSep)) {
+        return null;
+      }
+      return realTarget;
+    }
+  } catch {
+    return null;
+  }
   return resolved;
 }
 function renderStaticDirectoryIndex(dirPath, urlPath) {
   const cleanUrlPath = urlPath.endsWith("/") ? urlPath : `${urlPath}/`;
-  const entries = import_node_fs3.default.readdirSync(dirPath, { withFileTypes: true }).filter((entry) => !entry.name.startsWith(".")).sort((a, b) => {
+  const entries = import_node_fs3.default.readdirSync(dirPath, { withFileTypes: true }).filter((entry) => !entry.name.startsWith(".") && !entry.isSymbolicLink()).sort((a, b) => {
     if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
     return a.name.localeCompare(b.name);
   });
   const itemsHtml = entries.map((entry) => {
     const suffix = entry.isDirectory() ? "/" : "";
-    const href = encodeURI(`${cleanUrlPath}${entry.name}${suffix}`);
+    const href = escapeHtmlText(encodeURI(`${cleanUrlPath}${entry.name}${suffix}`));
     const label = escapeHtmlText(`${entry.name}${suffix}`);
     const badge = entry.isDirectory() ? "Carpeta" : import_path.default.extname(entry.name).toLowerCase() || "Archivo";
     return `<li style="margin:6px 0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;">
@@ -12317,7 +14387,7 @@ function renderStaticDirectoryIndex(dirPath, urlPath) {
         <span style="font-size:12px;color:#64748b;font-family:monospace;">${escapeHtmlText(badge)}</span>
       </li>`;
   }).join("\n");
-  const parentHref = cleanUrlPath !== "/" ? encodeURI(cleanUrlPath.replace(/[^/]+\/$/, "") || "/") : null;
+  const parentHref = cleanUrlPath !== "/" ? escapeHtmlText(encodeURI(cleanUrlPath.replace(/[^/]+\/$/, "") || "/")) : null;
   return `<!doctype html>
 <html lang="es">
   <head>
@@ -12338,6 +14408,7 @@ function renderStaticDirectoryIndex(dirPath, urlPath) {
 </html>`;
 }
 function createInternalFolderAndHtmlMiddleware(staticRoots, options) {
+  const activeRoots = staticRoots.filter((spec) => import_node_fs3.default.existsSync(spec.dir));
   return (req, res, next) => {
     if (req.method !== "GET" && req.method !== "HEAD") return next();
     const reqPath = req.path || "/";
@@ -12347,24 +14418,23 @@ function createInternalFolderAndHtmlMiddleware(staticRoots, options) {
     if (!options?.allowRoot && (reqPath === "/" || reqPath === "/index.html")) {
       return next();
     }
-    for (const rootSpec of staticRoots) {
+    for (const rootSpec of activeRoots) {
       const rootDir = rootSpec.dir;
-      if (!import_node_fs3.default.existsSync(rootDir)) continue;
       const resolved = safeResolveStaticPath(rootDir, reqPath, Boolean(rootSpec.enforceBlocklist));
-      if (resolved && import_node_fs3.default.existsSync(resolved)) {
-        const stat = import_node_fs3.default.statSync(resolved);
+      const stat = resolved ? tryStat(resolved) : null;
+      if (resolved && stat) {
         if (stat.isDirectory()) {
           if (!reqPath.endsWith("/")) {
             const qs = req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : "";
             return res.redirect(302, `${reqPath}/${qs}`);
           }
           const idxHtml = import_path.default.join(resolved, "index.html");
-          const idxHtm = import_path.default.join(resolved, "index.htm");
-          if (import_node_fs3.default.existsSync(idxHtml) && import_node_fs3.default.statSync(idxHtml).isFile()) {
+          if (tryStat(idxHtml)?.isFile()) {
             res.setHeader("Cache-Control", "no-cache");
             return res.sendFile(idxHtml);
           }
-          if (import_node_fs3.default.existsSync(idxHtm) && import_node_fs3.default.statSync(idxHtm).isFile()) {
+          const idxHtm = import_path.default.join(resolved, "index.htm");
+          if (tryStat(idxHtm)?.isFile()) {
             res.setHeader("Cache-Control", "no-cache");
             return res.sendFile(idxHtm);
           }
@@ -12387,7 +14457,7 @@ function createInternalFolderAndHtmlMiddleware(staticRoots, options) {
             `${reqPath}${ext}`,
             Boolean(rootSpec.enforceBlocklist)
           );
-          if (resolvedHtml && import_node_fs3.default.existsSync(resolvedHtml) && import_node_fs3.default.statSync(resolvedHtml).isFile()) {
+          if (resolvedHtml && tryStat(resolvedHtml)?.isFile()) {
             res.setHeader("Cache-Control", "no-cache");
             return res.sendFile(resolvedHtml);
           }
@@ -12483,7 +14553,7 @@ export class ErrorOverlay extends HTMLElement {}
     }
     app.use(
       createInternalFolderAndHtmlMiddleware(
-        [{ dir: publicPath }, { dir: process.cwd(), enforceBlocklist: true }],
+        [{ dir: publicPath }],
         { allowRoot: false }
       )
     );
@@ -12494,14 +14564,20 @@ export class ErrorOverlay extends HTMLElement {}
       },
       appType: "mpa"
     });
+    app.use((req, res, next) => {
+      const reqPath = (req.path || "").toLowerCase();
+      if (reqPath.startsWith("/.env") || reqPath.startsWith("/.git") || reqPath.startsWith("/src/server") || reqPath.startsWith("/scripts") || reqPath.startsWith("/hermes-workspace") || reqPath.startsWith("/dist-express") || reqPath.startsWith("/@fs/") || /^\/(package(-lock)?\.json|bun\.lockb?|tsconfig\.json|metadata\.json|server\.ts|vite\.config\.ts|walkthrough\.md)$/.test(reqPath)) {
+        return res.status(404).send("Not Found");
+      }
+      return next();
+    });
     app.use(vite.middlewares);
   } else {
     const currentDir = typeof __dirname !== "undefined" ? __dirname : process.cwd();
     const distPath = import_node_fs3.default.existsSync(import_path.default.join(process.cwd(), "dist", "index.html")) ? import_path.default.join(process.cwd(), "dist") : import_node_fs3.default.existsSync(import_path.default.join(currentDir, "index.html")) ? currentDir : import_path.default.join(process.cwd(), "dist");
     const staticRootSpecs = [
       { dir: distPath },
-      ...import_node_fs3.default.existsSync(publicPath) && publicPath !== distPath ? [{ dir: publicPath }] : [],
-      { dir: process.cwd(), enforceBlocklist: true }
+      ...import_node_fs3.default.existsSync(publicPath) && publicPath !== distPath ? [{ dir: publicPath }] : []
     ];
     app.use(createInternalFolderAndHtmlMiddleware(staticRootSpecs, { allowRoot: true }));
     for (const rootDir of Array.from(/* @__PURE__ */ new Set([distPath, ...import_node_fs3.default.existsSync(publicPath) ? [publicPath] : []]))) {
@@ -12512,7 +14588,7 @@ export class ErrorOverlay extends HTMLElement {}
         })
       );
     }
-    app.get("*", (req, res) => {
+    app.use((req, res) => {
       if (req.path.startsWith("/api/")) {
         return res.status(404).json({ error: "Endpoint no encontrado" });
       }
