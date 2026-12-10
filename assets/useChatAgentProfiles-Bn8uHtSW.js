@@ -1,0 +1,1 @@
+import{r}from"./vendor-ClbhLY4R.js";import{cF as e,cG as n,X as f}from"./index-C7gwG-pZ.js";function u(){const[s,t]=r.useState(()=>e());return r.useEffect(()=>{t(e());const o=n(()=>{t(e())});return f(),o},[]),s}export{u};
