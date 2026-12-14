@@ -1936,13 +1936,118 @@ var DIV_BUILTINS = /* @__PURE__ */ new Set([
   "m8_engine_mode",
   "m8_set_doom_map",
   "m8_set_doom_sector",
+  "tan",
+  "atan2",
+  "cos_rad",
+  "sin_rad",
+  "floor",
+  "ceil",
+  "round",
+  "min",
+  "max",
+  "clamp",
+  "pow",
+  "hypot",
+  "int",
+  "float",
+  "str",
+  "len",
+  "atof",
+  "ftoa",
+  "to_fixed",
+  "pad_zero",
+  "str_upper",
+  "str_lower",
+  "str_slice",
+  "str_contains",
+  "sfx_drum",
+  "key_down",
+  "joy_active",
+  "joy_x",
+  "joy_y",
+  "joy_mag",
+  "joy_forward",
+  "joy_strafe",
+  "set_title",
+  "get_id",
   "m8_add_doom_line",
   "m8_add_doom_staircase",
+  "m8_add_doom_vertex",
   "m8_place_voxel",
+  "m8_place_model",
   "m8_workers",
   "m8_set_weapon",
+  "m8_attack",
   "m8_set_menu",
   "m8_set_hud",
+  "m8_set_sky",
+  "m8_set_fog",
+  "m8_set_fov",
+  "m8_set_player_model",
+  "m8_set_wall_clip",
+  "m8_set_auto_step",
+  "m8_clear_world",
+  "m8_clear_models",
+  "m8_clear_voxels",
+  "m8_clear_lights",
+  "m8_clear_entities",
+  "m8_rebuild_sectors",
+  "m8_sector_floor",
+  "m8_set_camera_mode",
+  "m8_set_camera_pos",
+  "m8_set_chase_cam",
+  "m8_set_cockpit_input",
+  "m8_set_walk_cycle",
+  "m8_screen_flash",
+  "m8_get_health",
+  "m8_set_health",
+  "m8_damage_player",
+  "m8_get_armor",
+  "m8_set_armor",
+  "m8_get_ammo",
+  "m8_set_ammo",
+  "m8_get_kills",
+  "m8_set_kills",
+  "m8_set_key",
+  "m8_has_key",
+  "m8_init_grid_map",
+  "m8_set_grid_cell",
+  "m8_move_collide",
+  "m8_res_x",
+  "m8_res_y",
+  "m8_has_los",
+  "m8_set_model_pos",
+  "m8_set_model_anim",
+  "m8_set_model_visual",
+  "m8_set_model_hp",
+  "m8_set_model_speed",
+  "m8_set_model_kit",
+  "m8_remove_model",
+  "m8_get_model_count",
+  "m8_get_model_id",
+  "m8_get_model_x",
+  "m8_get_model_y",
+  "m8_get_model_z",
+  "m8_get_model_yaw",
+  "m8_get_model_hp",
+  "m8_get_model_max_hp",
+  "m8_get_model_hit_flash",
+  "m8_get_model_role",
+  "m8_get_model_name",
+  "m8_get_voxel_count",
+  "m8_get_voxel_x",
+  "m8_get_voxel_y",
+  "m8_get_voxel_z",
+  "m8_get_voxel_yaw",
+  "m8_get_voxel_collected",
+  "m8_get_voxel_type",
+  "m8_get_voxel_name",
+  "m8_collect_voxel",
+  "m8_get_entity_count",
+  "m8_get_entity_type",
+  "m8_get_entity_x",
+  "m8_get_entity_y",
+  "m8_remove_entity",
   "m8_spawn_entity",
   "m8_shoot",
   "m8_toggle_automap",
@@ -2097,6 +2202,19 @@ function tokenizeDiv(code) {
       });
       continue;
     }
+    if (char === "0" && (code[i + 1] === "x" || code[i + 1] === "X") && /[0-9a-fA-F]/.test(code[i + 2] || "")) {
+      const startCol = col;
+      let val = code.slice(i, i + 2);
+      i += 2;
+      col += 2;
+      while (i < code.length && /[0-9a-fA-F]/.test(code[i])) {
+        val += code[i];
+        i++;
+        col++;
+      }
+      tokens.push({ type: "NUMBER" /* NUMBER */, value: val, line, column: startCol });
+      continue;
+    }
     if (/[0-9]/.test(char)) {
       const startCol = col;
       let val = "";
@@ -2230,8 +2348,8 @@ function validateDivSyntax(code) {
         let pDepth = 0;
         let bodyStart = -1;
         for (let j = idx + 1; j < tokens.length; j++) {
-          if (tokens[j].value === "(") pDepth++;
-          else if (tokens[j].value === ")") {
+          if (tokens[j].type === "PUNCTUATION" /* PUNCTUATION */ && tokens[j].value === "(") pDepth++;
+          else if (tokens[j].type === "PUNCTUATION" /* PUNCTUATION */ && tokens[j].value === ")") {
             pDepth--;
             if (pDepth === 0) {
               bodyStart = j + 1;
@@ -2272,6 +2390,10 @@ function validateDivSyntax(code) {
       } else if (["IF", "WHILE", "FOR"].includes(up)) {
         if (isControlBlockWithEnd()) {
           blockStack.push({ keyword: up, line: t.line, column: t.column });
+        }
+      } else if (up === "FROM") {
+        if (!isAssignmentOrVar()) {
+          blockStack.push({ keyword: "FROM", line: t.line, column: t.column });
         }
       } else if (up === "REPEAT") {
         blockStack.push({ keyword: "REPEAT", line: t.line, column: t.column });
@@ -3722,6 +3844,21 @@ function lintDivSyntax(code, configOverride) {
             message: `'${up}' inesperado en la l\xEDnea ${tok.line}: no hay un bloque 'IF' abierto correspondiente.`,
             hint: "Verifica que el bloque 'IF' anterior no haya sido cerrado antes del 'ELSE'.",
             rule: "unexpected-else"
+          });
+        }
+        continue;
+      }
+      if (up === "FROM") {
+        const nextTok = allTokens[i + 1];
+        const isVar = inDeclarationSection !== null || nextTok && nextTok.type === "PUNCTUATION" /* PUNCTUATION */ && ["=", ".", ")", ",", ";", ":"].includes(nextTok.value);
+        if (!isVar) {
+          pushScopeBlock({
+            keyword: "FROM",
+            line: tok.line,
+            column: tok.column,
+            length: tok.value.length,
+            hasFrame: false,
+            hasExit: false
           });
         }
         continue;
