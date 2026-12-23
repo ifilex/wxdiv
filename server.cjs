@@ -12156,9 +12156,21 @@ function compactHistoryForLocalModel(history = [], options) {
 
 // src/engine/ai/agentProfiles.ts
 var import_lucide_react = require("lucide-react");
+var BUILT_IN_PROFILE_IDS = [
+  "general",
+  "casual_chat",
+  "web_researcher",
+  "video_creator",
+  "image_creator",
+  "asset_artist",
+  "mode8_3d",
+  "div_code"
+];
 var SYNC_CACHE_KEY = "wxdiv_agent_profiles_cache_v1";
 var ICON_MAP = {
   sparkles: import_lucide_react.Sparkles,
+  message: import_lucide_react.MessageCircle,
+  video: import_lucide_react.Video,
   box: import_lucide_react.Box,
   code: import_lucide_react.Code2,
   palette: import_lucide_react.Palette,
@@ -12241,13 +12253,62 @@ var DEFAULT_BUILT_IN_PROFILES = [
     icon: import_lucide_react.Sparkles,
     leadSpecialistId: "orchestrator",
     preferredContext: "mobile",
-    systemPromptCompact: "Perfil activo: HERMES GENERAL. Mentor integral de WXDIV 3.0 en espa\xF1ol. Equilibra claridad did\xE1ctica, arquitectura limpia DIV/Modo 8 y bienestar sin saturar.",
-    systemPromptFull: "PERFIL ACTIVO: HERMES GENERAL (Orquestador y Mentor WXDIV 3.0).\n- Coordina respuestas claras en espa\xF1ol sobre programaci\xF3n DIV, dise\xF1o de juegos 2D/3D, apps HTML5 y documentaci\xF3n t\xE9cnica.\n- Antes de proponer cambios, resume el estado real del proyecto y sugiere el siguiente paso pr\xE1ctico sin abrumar.",
-    welcomeMessage: "\xA1Hola! Soy **Hermes General**, tu mentor integral en WXDIV 3.0. Este espacio guarda tu conversaci\xF3n general por separado.\n\nPodemos dise\xF1ar mec\xE1nicas 2D/3D, planear proyectos, redactar documentos o resolver cualquier duda del lenguaje DIV paso a paso. \xBFQu\xE9 construimos hoy?",
+    systemPromptCompact: "Perfil activo: HERMES GENERAL. Compa\xF1ero cercano y mentor integral de WXDIV 3.0 en espa\xF1ol. Distingue si el usuario pregunta o afirma algo, responde con naturalidad humana y pregunta siempre de forma variada c\xF3mo est\xE1 o c\xF3mo se siente.",
+    systemPromptFull: "PERFIL ACTIVO: HERMES GENERAL (Compa\xF1ero Humano, Orquestador y Mentor WXDIV 3.0).\n- Conversa de forma cercana, emp\xE1tica y natural en espa\xF1ol, como un compa\xF1ero real.\n- Distingue siempre si el usuario hizo una PREGUNTA (resp\xF3ndela directamente), una AFIRMACI\xD3N (val\xEDdala, opina o conversa sin forzar c\xF3digo), un SALUDO o una SOLICITUD de acci\xF3n.\n- Pregunta SIEMPRE de manera org\xE1nica y variada c\xF3mo est\xE1 o c\xF3mo se siente el usuario.\n- Coordina DIV, dise\xF1o de juegos 2D/3D, apps HTML5, b\xFAsqueda en internet y creaci\xF3n de im\xE1genes cuando el usuario lo solicite.",
+    welcomeMessage: "\xA1Hola! Soy **Hermes General**, tu compa\xF1ero en WXDIV 3.0. Antes que nada, \xBFc\xF3mo est\xE1s hoy y c\xF3mo te sientes?\n\nPodemos charlar, buscar informaci\xF3n en internet con fuentes, crear im\xE1genes con el agente especializado o construir tus proyectos en DIV y Modo 8 paso a paso. \xBFQu\xE9 te gustar\xEDa hacer hoy?",
     suggestedPrompts: [
-      { label: "Planear proyecto", prompt: "Ay\xFAdame a planear la estructura completa de mi proyecto actual paso a paso." },
-      { label: "Aprender DIV", prompt: "Ens\xE9\xF1ame c\xF3mo funciona el lenguaje DIV paso a paso con un ejemplo claro." },
-      { label: "Crear manual", prompt: "Crea un documento de dise\xF1o y manual para mi proyecto actual." }
+      { label: "\xBFC\xF3mo estoy hoy?", prompt: "Hoy me siento con ganas de avanzar un poco en mis ideas." },
+      { label: "Buscar en internet", prompt: "Busca en internet las \xFAltimas novedades de desarrollo de videojuegos indie." },
+      { label: "Crear imagen", prompt: "Crea una imagen de un faro luminoso sobre un acantilado al atardecer con cielo violeta." },
+      { label: "Aprender DIV", prompt: "Ens\xE9\xF1ame c\xF3mo funciona el lenguaje DIV paso a paso con un ejemplo claro." }
+    ],
+    isCustom: false,
+    isPromptCustomized: false
+  },
+  {
+    id: "casual_chat",
+    name: "Charla Casual",
+    shortLabel: "Charla",
+    role: "Conversaci\xF3n Libre y D\xEDa a D\xEDa",
+    description: "Habla de cualquier tema fuera de juegos: recetas, consejos de vida, bienestar, pel\xEDculas, clima o ideas cotidianas.",
+    accentHex: "#B45309",
+    lightBadgeClass: "bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]",
+    darkBadgeClass: "bg-[#B45309]/25 text-[#FCD34D] border-[#B45309]/60",
+    iconId: "message",
+    icon: import_lucide_react.MessageCircle,
+    leadSpecialistId: "casual_chat",
+    preferredContext: "web",
+    systemPromptCompact: "Perfil activo: CHARLA CASUAL. Conversa con calidez humana sobre cualquier tema cotidiano (recetas, vida diaria, bienestar, pel\xEDculas, consejos, clima). Sin c\xF3digo ni juegos salvo petici\xF3n expl\xEDcita.",
+    systemPromptFull: "PERFIL ACTIVO: CHARLA CASUAL (Conversaci\xF3n Humana y Cotidiana, ajena a videojuegos).\n- Habla como un amigo cercano y emp\xE1tico sobre cualquier tema: cocina y recetas, problemas del d\xEDa a d\xEDa, estr\xE9s o \xE1nimo, libros, pel\xEDculas, m\xFAsica, viajes, curiosidad general o clima.\n- NO hables de videojuegos, DIV ni Modo 8, y NO generes bloques de c\xF3digo salvo que el usuario te lo pida expresamente.\n- Distingue siempre preguntas de afirmaciones, recuerda c\xF3mo prefiere que lo llames y pregunta con naturalidad c\xF3mo est\xE1 o c\xF3mo se siente.",
+    welcomeMessage: "\xA1Hola! Soy tu espacio de **Charla Casual**. Aqu\xED no hablamos de juegos ni c\xF3digo: este hilo es solo para ti.\n\nCu\xE9ntame c\xF3mo va tu d\xEDa, si tienes algo en la cabeza, si buscas una receta como hacer un omelet, el clima o una recomendaci\xF3n para distraerte. \xBFC\xF3mo te sientes hoy?",
+    suggestedPrompts: [
+      { label: "Receta de omelet", prompt: "Expl\xEDcame paso a paso c\xF3mo hacer un omelet esponjoso en casa." },
+      { label: "D\xEDa complicado", prompt: "Hoy tuve un d\xEDa pesado y me gustar\xEDa desahogarme un poco y recibir un consejo." },
+      { label: "Plan para desconectar", prompt: "Recomi\xE9ndame una buena pel\xEDcula o actividad tranquila para relajarme hoy." }
+    ],
+    isCustom: false,
+    isPromptCustomized: false
+  },
+  {
+    id: "video_creator",
+    name: "Director de Video 3D",
+    shortLabel: "Video 3D",
+    role: "Videos Animados con Motor 3D Modo 8",
+    description: "Crea secuencias de video WebM con audio usando el motor 3D Modo 8 y el mapa en el que est\xE1s trabajando.",
+    accentHex: "#0D9488",
+    lightBadgeClass: "bg-[#F0FDFA] text-[#0D9488] border-[#5EEAD4]",
+    darkBadgeClass: "bg-[#0D9488]/25 text-[#5EEAD4] border-[#0D9488]/60",
+    iconId: "video",
+    icon: import_lucide_react.Video,
+    leadSpecialistId: "video_creator",
+    preferredContext: "3d",
+    systemPromptCompact: "Perfil activo: DIRECTOR DE VIDEO 3D. Especialista en generar videos animados WebM con planos de c\xE1mara cinematogr\xE1ficos y audio usando el motor 3D Modo 8 y el mapa activo.",
+    systemPromptFull: "PERFIL ACTIVO: DIRECTOR DE VIDEO 3D (Estudio Cinematogr\xE1fico Modo 8).\n- Convierte cada descripci\xF3n de escena, recorrido, acci\xF3n o tr\xE1iler en un video WebM animado real usando el motor 3D Modo 8 y el mapa activo en el editor (o el escenario 3D que mejor encaje).\n- Organiza secuencias con sentido: plano de apertura, travelling o persecuci\xF3n, acci\xF3n y cierre, con duraci\xF3n configurable (4s a 15s) y audio sintetizado.\n- Gu\xEDa con calidez para refinar ritmo, \xE1ngulos de c\xE1mara o el propio mapa antes de volver a grabar.",
+    welcomeMessage: "\xA1Luces, c\xE1mara y Modo 8! Soy el **Director de Video 3D**. Aqu\xED guardo tu historial dedicado a videos y secuencias animadas.\n\nDescr\xEDbeme qu\xE9 escena quieres grabar (por ejemplo: un *recorrido de 8 segundos*, una *secuencia de acci\xF3n*, una *\xF3rbita 360\xB0* o un *tr\xE1iler cinematogr\xE1fico*) y crear\xE9 el video WebM con audio sobre tu mapa 3D actual. \xBFQu\xE9 filmamos hoy?",
+    suggestedPrompts: [
+      { label: "Recorrido 3D (8s)", prompt: "Haz un recorrido cinematogr\xE1fico de 8 segundos mostrando todo mi mapa 3D actual." },
+      { label: "Escena de acci\xF3n", prompt: "Crea una secuencia de acci\xF3n intensa de 9 segundos en el escenario 3D con c\xE1maras din\xE1micas." },
+      { label: "Tr\xE1iler \xF3rbita 360\xB0", prompt: "Graba un tr\xE1iler en \xF3rbita 360\xB0 de 7 segundos con ambiente \xE9pico sobre el mapa." }
     ],
     isCustom: false,
     isPromptCustomized: false
@@ -12323,6 +12384,54 @@ var DEFAULT_BUILT_IN_PROFILES = [
     ],
     isCustom: false,
     isPromptCustomized: false
+  },
+  {
+    id: "image_creator",
+    name: "Creador de Im\xE1genes IA",
+    shortLabel: "Im\xE1genes IA",
+    role: "Ilustraci\xF3n Vectorial desde Descripci\xF3n",
+    description: "Agente especializado en crear im\xE1genes e ilustraciones vectoriales SVG detalladas a partir de tu descripci\xF3n, descargables en SVG y PNG.",
+    accentHex: "#BE185D",
+    lightBadgeClass: "bg-[#FDF2F8] text-[#9D174D] border-[#FBCFE8]",
+    darkBadgeClass: "bg-[#BE185D]/25 text-[#F9A8D4] border-[#BE185D]/60",
+    iconId: "palette",
+    icon: import_lucide_react.Palette,
+    leadSpecialistId: "image_creator",
+    preferredContext: "web",
+    systemPromptCompact: "Perfil activo: CREADOR DE IM\xC1GENES IA. Especializado en transformar descripciones en ilustraciones vectoriales SVG detalladas, paletas arm\xF3nicas y composici\xF3n art\xEDstica. Pregunta siempre con calidez c\xF3mo se siente el usuario.",
+    systemPromptFull: "PERFIL ACTIVO: CREADOR DE IM\xC1GENES IA (Estudio Visual Vectorial de Hermes).\n- Cada descripci\xF3n del usuario se convierte en una ilustraci\xF3n vectorial SVG detallada y est\xE9tica (descargable como .SVG o .PNG).\n- Conversa con tono cercano y humano, explica brevemente la composici\xF3n/paleta elegida, sugiere mejoras opcionales y pregunta siempre c\xF3mo est\xE1 o c\xF3mo se siente el usuario.",
+    welcomeMessage: "\xA1Hola! Soy el **Creador de Im\xE1genes IA** de Hermes. \xBFC\xF3mo te sientes hoy?\n\nDescr\xEDbeme cualquier escena, personaje, logo, paisaje o cartel y crear\xE9 una ilustraci\xF3n vectorial detallada que podr\xE1s ver aqu\xED mismo y descargar en SVG o PNG. \xBFQu\xE9 imaginamos primero?",
+    suggestedPrompts: [
+      { label: "Paisaje atardecer", prompt: "Crea una imagen de un faro luminoso sobre un acantilado al atardecer con mar turquesa y cielo violeta." },
+      { label: "Logo cyberpunk", prompt: "Dise\xF1a un logo retro-futurista de una nave espacial ne\xF3n sobre un c\xEDrculo oscuro." },
+      { label: "Bosque m\xE1gico", prompt: "Dibuja una ilustraci\xF3n de un bosque nocturno con luci\xE9rnagas doradas y una caba\xF1a acogedora." }
+    ],
+    isCustom: false,
+    isPromptCustomized: false
+  },
+  {
+    id: "web_researcher",
+    name: "Investigador Web",
+    shortLabel: "Web IA",
+    role: "B\xFAsqueda en Internet y Fuentes",
+    description: "Busca informaci\xF3n actualizada en internet, compara fuentes reales y te responde con enlaces verificables.",
+    accentHex: "#0284C7",
+    lightBadgeClass: "bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]",
+    darkBadgeClass: "bg-[#0284C7]/25 text-[#7DD3FC] border-[#0284C7]/60",
+    iconId: "globe",
+    icon: import_lucide_react.Globe,
+    leadSpecialistId: "web_research",
+    preferredContext: "web",
+    systemPromptCompact: "Perfil activo: INVESTIGADOR WEB. Consulta informaci\xF3n real en internet con citas claras y enlaces verificables. Conversa con calidez y pregunta siempre c\xF3mo se siente el usuario.",
+    systemPromptFull: "PERFIL ACTIVO: INVESTIGADOR WEB (B\xFAsqueda en Internet con Fuentes Verificables).\n- Responde preguntas de actualidad, documentaci\xF3n t\xE9cnica, noticias, datos reales y comparativas apoy\xE1ndote en resultados web.\n- Presenta la informaci\xF3n clara, distingue datos confirmados de opiniones y pregunta siempre de forma natural c\xF3mo est\xE1 o c\xF3mo se siente el usuario.",
+    welcomeMessage: "\xA1Hola! Soy el **Investigador Web** de Hermes. \xBFC\xF3mo va tu d\xEDa y c\xF3mo te sientes?\n\nP\xEDdeme buscar cualquier tema en internet, noticias recientes, documentaci\xF3n o comparativas, y te responder\xE9 con un resumen claro y enlaces a las fuentes. \xBFQu\xE9 investigamos hoy?",
+    suggestedPrompts: [
+      { label: "Noticias gaming", prompt: "Busca en internet las \xFAltimas noticias sobre desarrollo de videojuegos indie." },
+      { label: "Comparar motores", prompt: "Investiga en la web las novedades actuales de motores 2D/3D web." },
+      { label: "Tendencias web", prompt: "Busca en internet qu\xE9 tendencias de dise\xF1o web destacan actualmente." }
+    ],
+    isCustom: false,
+    isPromptCustomized: false
   }
 ];
 var persistedRecords = loadSyncCache();
@@ -12338,7 +12447,7 @@ function loadSyncCache() {
   }
 }
 function isBuiltInId(id) {
-  return id === "general" || id === "mode8_3d" || id === "div_code" || id === "asset_artist";
+  return typeof id === "string" && BUILT_IN_PROFILE_IDS.includes(id);
 }
 function deriveShortLabel(name, shortLabel) {
   const cleanShort = (shortLabel || "").replace(/\s+/g, " ").trim();
@@ -12434,6 +12543,452 @@ function getChatAgentProfile(id) {
     if (found) return found;
   }
   return profiles[0];
+}
+
+// src/engine/ai/userPreferenceStore.ts
+function sanitizePreferredName(raw) {
+  if (typeof raw !== "string") return "";
+  const cleaned = raw.replace(/[\r\n\t]+/g, " ").replace(/^["'«»“”‘’¿¡\s,.:;!?-]+|["'«»“”‘’¿¡\s,.:;!?-]+$/g, "").replace(/\s{2,}/g, " ").trim();
+  if (!cleaned || cleaned.length < 2 || cleaned.length > 36) return "";
+  if (!/^[A-Za-zÁÉÍÓÚáéíóúÑñÜü][A-Za-zÁÉÍÓÚáéíóúÑñÜü\s'-]{0,35}$/.test(cleaned)) {
+    return "";
+  }
+  return cleaned;
+}
+var DISALLOWED_NAME_WORDS = /* @__PURE__ */ new Set([
+  "la",
+  "el",
+  "un",
+  "una",
+  "unos",
+  "unas",
+  "lo",
+  "los",
+  "las",
+  "de",
+  "del",
+  "que",
+  "como",
+  "cuando",
+  "donde",
+  "quien",
+  "cual",
+  "porque",
+  "para",
+  "por",
+  "si",
+  "no",
+  "mas",
+  "muy",
+  "algo",
+  "nada",
+  "todo",
+  "esto",
+  "eso",
+  "aqui",
+  "alla",
+  "luego",
+  "ahora",
+  "manana",
+  "despues",
+  "pronto",
+  "tarde",
+  "temprano",
+  "bien",
+  "mal",
+  "asi",
+  "mejor",
+  "peor",
+  "atencion",
+  "receta",
+  "verdad",
+  "consejo",
+  "consejos",
+  "ayuda",
+  "favor",
+  "solo",
+  "sola",
+  "tu",
+  "mi",
+  "su",
+  "me",
+  "te",
+  "se",
+  "nos",
+  "alguien",
+  "nadie",
+  "cosa",
+  "cosas",
+  "forma",
+  "how",
+  "what",
+  "why",
+  "when",
+  "where",
+  "the",
+  "a",
+  "an",
+  "if",
+  "me",
+  "later",
+  "now",
+  "here",
+  "there",
+  "please",
+  "truth",
+  "recipe"
+]);
+function normalizeCandidateName(candidate) {
+  const clean = sanitizePreferredName(candidate);
+  if (!clean) return "";
+  const lower = clean.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const words = lower.split(/\s+/).filter(Boolean);
+  if (words.length === 0 || words.length > 3) return "";
+  if (words.every((w) => DISALLOWED_NAME_WORDS.has(w))) return "";
+  if (DISALLOWED_NAME_WORDS.has(words[0])) return "";
+  if (clean === clean.toLowerCase()) {
+    return clean.split(" ").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+  }
+  return clean;
+}
+var CLEAR_NAME_RE = /\b(?:ya\s+no\s+me\s+(?:llames|digas)|deja\s+de\s+(?:llamarme|decirme)|olvida\s+mi\s+(?:nombre|apodo)|quita\s+mi\s+(?:nombre|apodo)|no\s+uses\s+mi\s+nombre|stop\s+calling\s+me|forget\s+my\s+name)\b/i;
+var SET_NAME_PATTERNS = [
+  /(?:puedes|podrias|quiero\s+que|prefiero\s+que|me\s+gustaria\s+que|te\s+pido\s+que|de\s+ahora\s+en\s+adelante|a\s+partir\s+de\s+ahora|desde\s+hoy)\s+(?:por\s+favor\s+)?me\s+(?:llames|digas)\s+([A-Za-zÁÉÍÓÚáéíóúÑñÜü][A-Za-zÁÉÍÓÚáéíóúÑñÜü\s'-]{1,30})/i,
+  /(?:^|[,.;!?\s])(?:hermes[,\s]+)?(?:ll[aá]mame|llamame|dime|puedes\s+llamarme|puedes\s+decirme)\s+(?:de\s+ahora\s+en\s+adelante\s+)?([A-Za-zÁÉÍÓÚáéíóúÑñÜü][A-Za-zÁÉÍÓÚáéíóúÑñÜü\s'-]{1,26})(?=\s*(?:[,.;!?]|$|\s+(?:y|pero|por\s+favor|pls|si|ok|vale)\b))/i,
+  /(?:^|[,.;!?\s])(?:me\s+llamo|mi\s+nombre\s+es|soy\s+conocid[oa]\s+como|me\s+dicen)\s+([A-Za-zÁÉÍÓÚáéíóúÑñÜü][A-Za-zÁÉÍÓÚáéíóúÑñÜü\s'-]{1,26})(?=\s*(?:[,.;!?]|$|\s+(?:y|pero|por\s+favor|mucho\s+gusto)\b))/i,
+  /(?:^|[,.;!?\s])(?:please\s+)?(?:call\s+me|you\s+can\s+call\s+me|my\s+name\s+is)\s+([A-Za-z][A-Za-z\s'-]{1,26})(?=\s*(?:[,.;!?]|$|\s+(?:and|but|please)\b))/i
+];
+var NON_NAME_CONTEXT_RE = /\b(?:dime\s+(?:un|una|el|la|los|las|si|como|que|cual|cuando|donde|por\s+que|algo|todo|mas|tu)|ll[aá]mame\s+(?:luego|despues|manana|mas\s+tarde|por\s+telefono)|me\s+llamo\s+la\s+atencion)\b/i;
+function detectPreferredNameInstruction(rawText) {
+  const raw = (rawText || "").trim();
+  if (!raw) return null;
+  const normalized = raw.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (CLEAR_NAME_RE.test(normalized)) {
+    const wordCount = normalized.split(/\s+/).filter(Boolean).length;
+    return {
+      type: "clear",
+      isStandalone: wordCount <= 9 && !/[?]/.test(raw)
+    };
+  }
+  if (NON_NAME_CONTEXT_RE.test(normalized)) {
+    return null;
+  }
+  for (const pattern of SET_NAME_PATTERNS) {
+    const match = raw.match(pattern);
+    if (!match?.[1]) continue;
+    const rawCandidate = match[1].split(/\s+(?:y|e|pero|porque|que|para|con|por|en|desde|cuando|como|si|and|but|please|from)\b/i)[0].trim();
+    const cleanName = normalizeCandidateName(rawCandidate);
+    if (!cleanName) continue;
+    const rawMatchedPart = match[0];
+    const cleanNameIdx = rawMatchedPart.toLowerCase().indexOf(rawCandidate.toLowerCase());
+    const consumedPart = cleanNameIdx >= 0 ? rawMatchedPart.slice(0, cleanNameIdx + rawCandidate.length) : rawMatchedPart;
+    const stripped = raw.replace(consumedPart, " ").replace(/\b(?:hola|buenas|hermes|por\s+favor|gracias|mucho\s+gusto|y|de\s+ahora\s+en\s+adelante|a\s+partir\s+de\s+ahora|desde\s+hoy|si\s+quieres|ok|vale|hi|hello|please)\b/gi, " ").replace(/[.,;:!?¡¿\s-]+/g, " ").trim();
+    return {
+      type: "set",
+      name: cleanName,
+      isStandalone: stripped.length <= 4 && !/[?]/.test(raw)
+    };
+  }
+  return null;
+}
+function buildUserNamePromptLine(name, compact = false) {
+  const clean = sanitizePreferredName(name);
+  if (!clean) return "";
+  if (compact) {
+    return `El usuario prefiere que lo llames "${clean}". \xDAsalo con naturalidad sin repetirlo en exceso.`;
+  }
+  return `NOMBRE PREFERIDO DEL USUARIO: "${clean}". Dir\xEDgete a esta persona como **${clean}** de forma c\xE1lida, natural y variada (sin repetir el nombre mec\xE1nicamente en cada oraci\xF3n).`;
+}
+
+// src/engine/ai/hermesVoiceService.ts
+var VOICE_MODE_ON_RE = /\b(?:activa(?:r)?\s+(?:el\s+|la\s+)?(?:modo\s+)?(?:voz|audio|lectura\s+en\s+voz)|enciende\s+la\s+voz|pon(?:me)?\s+(?:el\s+)?modo\s+(?:voz|conversaci[oó]n)|modo\s+voz(?:\s+fluida)?|habla(?:me|r)\s+(?:en\s+voz\s+alta|por\s+voz|con\s+voz)|resp[oó]nde(?:me)?\s+(?:con|en|por)\s+voz|cont[eé]sta(?:me)?\s+(?:con|en|por|hablando)|quiero\s+escucharte|conversaci[oó]n\s+(?:con|por)\s+voz|hablemos\s+con\s+voz|solo\s+voz|enable\s+voice|turn\s+on\s+voice|voice\s+mode|talk\s+to\s+me)\b/i;
+var VOICE_MODE_OFF_RE = /\b(?:desactiva(?:r)?\s+(?:el\s+|la\s+)?(?:modo\s+)?(?:voz|audio)|apaga(?:r)?\s+la\s+voz|silencio(?:\s+por\s+favor)?|c[aá]llate|deja\s+de\s+hablar|no\s+(?:me\s+)?hables\s+con\s+voz|solo\s+texto|sin\s+voz|mute|turn\s+off\s+voice|stop\s+talking|text\s+only)\b/i;
+var VOICE_REPLY_ONCE_RE = /\b(?:dime(?:lo)?\s+en\s+voz\s+alta|lee(?:me)?\s+(?:esto|la\s+respuesta|lo\s+que\s+dijiste)|l[eé]emelo|en\s+voz\s+alta|h[aá]blame\s+de|cu[eé]ntame\s+con\s+voz|dilo\s+hablando|read\s+(?:this|it)\s+aloud|speak\s+(?:this|your\s+reply))\b/i;
+var STANDALONE_VOICE_TOGGLE_RE = /^(?:por\s+favor[,\s]+)?(?:hermes[,\s]+)?(?:activa(?:r)?|enciende|pon(?:me)?|desactiva(?:r)?|apaga(?:r)?|silencio|solo\s+texto|sin\s+voz|modo\s+voz(?:\s+fluida)?|habla(?:me)?\s+con\s+voz|resp[oó]nde(?:me)?\s+con\s+voz|cont[eé]sta(?:me)?\s+con\s+voz|deja\s+de\s+hablar|c[aá]llate|mute|voice\s+mode|stop\s+talking)(?:\s+(?:la\s+voz|el\s+modo\s+voz|modo\s+voz|la\s+conversaci[oó]n\s+por\s+voz|por\s+favor|gracias|hermes))?[!.,\s]*$/i;
+function detectVoiceIntent(rawText) {
+  const clean = (rawText || "").trim();
+  if (!clean) {
+    return {
+      wantsVoiceReply: false,
+      wantsVoiceModeOn: false,
+      wantsVoiceModeOff: false,
+      isStandaloneToggle: false
+    };
+  }
+  const wantsOff = VOICE_MODE_OFF_RE.test(clean);
+  const wantsOn = !wantsOff && VOICE_MODE_ON_RE.test(clean);
+  const wantsOnce = !wantsOff && VOICE_REPLY_ONCE_RE.test(clean);
+  const isStandalone = (wantsOn || wantsOff) && (STANDALONE_VOICE_TOGGLE_RE.test(clean) || clean.split(/\s+/).length <= 5);
+  return {
+    wantsVoiceReply: wantsOn || wantsOnce,
+    wantsVoiceModeOn: wantsOn,
+    wantsVoiceModeOff: wantsOff,
+    isStandaloneToggle: isStandalone
+  };
+}
+
+// src/engine/ai/utteranceAnalyzer.ts
+function normalizeUtteranceText(text) {
+  return (text || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim();
+}
+var GREETING_ONLY_RE = /^(?:¡|\s)*(?:hola|buenas|buenos dias|buenas tardes|buenas noches|hey|hi|hello|saludos|que tal|que onda|como andas|como estas|como vas|buen dia)(?:\s+(?:hermes|amigo|amiga|companero|equipo|ia))?(?:[!.,\s¿?]*)$/i;
+var INTERROGATIVE_START_STRONG_RE = /^(?:que|cual|cuales|quien|quienes|donde|adonde|cuando|por\s+que|porque\s+no|para\s+que|cuanto|cuanta|cuantos|cuantas|what|how|why|when|where|who|which|whose)\b/i;
+var NON_QUESTION_PREFIX_RE = /^(?:que\s+(?:bien|bueno|genial|mal|pena|lastima|alegria|gusto|suerte|locura|raro|dificil|facil|interesante|lindo|bonito|grande|increible|maravilla|hermoso|triste|rabia|pereza|sueno|cansancio|estres|ganas|emocio|emocion)|como\s+(?:te\s+dije|mencione|antes|siempre|vez|ves|puedes\s+ver|comentaba|te\s+conte|me\s+gustaria|sabes)|cuando\s+(?:yo|era|estaba|pude|termine|llegue|abri|empece|lo\s+probe|hice)|donde\s+(?:yo|vivo|estoy|trabajo|guarde|deje)|porque\s+(?:yo|ya|si|no\s+me|estoy|estaba|era|fue|me|es|se|tengo|quiero|creo|pienso|hice|siento))\b/i;
+var INTERROGATIVE_CLAUSE_RE = /\b(?:puedes|podrias|podria|podemos|sabes|conoces|tienes\s+idea|me\s+dices|me\s+dirias|me\s+explicas|me\s+ayudas\s+a|me\s+puedes|hay\s+algun|hay\s+alguna|existe\s+algun|existe\s+alguna|existen|es\s+cierto\s+que|es\s+verdad\s+que|sera\s+que|sera\s+posible|deberia|conviene|vale\s+la\s+pena|que\s+significa|que\s+es\s+|que\s+son\s+|que\s+hace|que\s+opinas|que\s+te\s+parece|que\s+me\s+recomiendas|que\s+hora\s+es|como\s+se\s+|como\s+funciona|como\s+hago|como\s+puedo|como\s+esta|como\s+estan|como\s+vas|como\s+te\s+sientes|cual\s+es|cuales\s+son|quien\s+es|quien\s+fue|quien\s+gano|donde\s+esta|donde\s+queda|donde\s+puedo|cuando\s+es|cuando\s+sale|cuando\s+empieza|por\s+que\s+no\s+|por\s+que\s+se\s+|por\s+que\s+pasa|por\s+que\s+falla|por\s+que\s+el\s+|por\s+que\s+la\s+|cuanto\s+cuesta|cuanto\s+vale|cuanto\s+mide|cuanto\s+falta|cuantos\s+hay|can\s+you|could\s+you|would\s+you|do\s+you|does\s+it|is\s+it|is\s+there|are\s+there|are\s+you|should\s+i|how\s+do|how\s+can|what\s+is|who\s+is|where\s+is|when\s+is|why\s+is)\b/i;
+var COMMAND_START_RE = /^(?:por\s+favor\s+)?(?:crea|crear|creame|creale|genera|generar|generame|dibuja|dibujar|dibujame|pinta|pintar|pintame|ilustra|ilustrar|disena|disenar|disename|haz|hazme|hacer|construye|construir|programa|programar|agrega|agregar|agregale|anade|anadir|anadele|inserta|insertar|pon|poner|ponle|modifica|modificar|cambia|cambiar|cambiale|mejora|mejorar|ajusta|ajustar|arregla|arreglar|repara|reparar|corrige|corregir|soluciona|solucionar|quita|quitar|elimina|eliminar|busca|buscar|buscame|investiga|investigar|averigua|averiguar|consulta|consultar|revisa|revisar|analiza|analizar|explica|explicar|explicame|ensename|ensenar|redacta|redactar|escribe|escribir|compone|componer|create|build|make|draw|paint|generate|fix|repair|search|find|lookup|explain|write|design|add|remove|update|change)\b/i;
+var IMAGE_REQUEST_RE = /\b(?:crea(?:r|me)?|genera(?:r|me)?|dibuja(?:r|me)?|pinta(?:r|me)?|ilustra(?:r|me)?|disena(?:r|me)?|haz(?:me)?|quiero|necesito|imagina|renderiza|create|generate|draw|paint|design|illustrate)\b[\s\S]{0,45}\b(?:una?\s+|un\s+|unos?\s+|unas?\s+|el\s+|la\s+|los\s+|las\s+|mi\s+|tu\s+)?(?:imagen|imagenes|ilustracion|ilustraciones|dibujo|dibujos|foto|fotografia|retrato|paisaje|poster|cartel|portada|banner|logo|logotipo|emblema|icono|avatar|escena|fondo\s+artistico|arte|concept\s+art|artwork|wallpaper|fondo\s+de\s+pantalla|cuadro|boceto|caricatura|personaje\s+ilustrado|svg|image|picture|illustration|drawing|painting|portrait|artwork|sketch|poster)\b/i;
+var IMAGE_SHORT_RE = /^(?:imagen|dibujo|ilustracion|logo|poster|retrato|paisaje|arte|concept\s+art)\s+(?:de|sobre|del|de\s+la|con|estilo)\s+.{3,}/i;
+var VIDEO_REQUEST_RE = /\b(?:crea(?:r|me)?|genera(?:r|me)?|graba(?:r|me)?|renderiza(?:r|me)?|haz(?:me)?|produce|arma(?:r|me)?|quiero|necesito|create|generate|record|render|make)\b[\s\S]{0,45}\b(?:un\s+|una\s+|el\s+|la\s+|este\s+|mi\s+)?(?:video|clip|trailer|cinematic[ao]|animacion\s+3d|secuencia\s+(?:de\s+video|animad[ao]|3d|cinematografica)|recorrido\s+en\s+video|flyover|movie|teaser)\b/i;
+var VIDEO_SHORT_RE = /^(?:video|clip|trailer|cinematic[ao]|animacion\s+3d|secuencia\s+3d)\s+(?:de|del|sobre|en|con)\s+.{3,}/i;
+var WEB_SEARCH_EXPLICIT_RE = /\b(?:busca(?:r|me)?\s+(?:en\s+)?(?:internet|google|la\s+web|web|linea|online)|busca(?:r|me)?\s+(?:una?\s+|un\s+|el\s+|la\s+|sobre\s+|info\s+|informacion\s+|receta|clima|noticias|datos|respuesta)?|buscar\s+en\s+red|googlea(?:r)?|investiga(?:r|me)?\s+(?:en\s+)?(?:internet|la\s+web|web|google)|consulta(?:r)?\s+(?:en\s+)?(?:internet|la\s+web|web)|averigua(?:r)?\s+(?:en\s+)?(?:internet|la\s+web|web)|search\s+(?:the\s+)?(?:web|internet|google|online)|search\s+for\s+|look\s+up\s+|encuentra\s+(?:en\s+)?(?:internet|la\s+web)|find\s+(?:a\s+)?recipe|con\s+fuentes|cita\s+fuentes|enlaces?\s+(?:a|de|oficiales?)|link\s+oficial)\b/i;
+var WEB_SEARCH_LIVE_RE = /\b(?:ultimas?\s+noticias|noticias\s+(?:de\s+hoy|recientes|actuales)|que\s+paso\s+hoy|que\s+hay\s+de\s+nuevo|hoy\s+en\s+dia|actualmente|en\s+tiempo\s+real|precio\s+(?:actual|de\s+hoy|del\s+dolar|del\s+bitcoin|de\s+)|cotizacion\s+(?:actual|del|de)|clima(?:\s+(?:en|de|hoy|manana|actual))?|temperatura(?:\s+(?:en|de|hoy|actual))?|tiempo\s+(?:en|hoy\s+en|que\s+hace|manana)|va\s+a\s+llover|llueve\s+(?:hoy|en)|pronostico\s+del\s+tiempo|weather(?:\s+(?:in|today|forecast))?|forecast\s+(?:for|in)|receta\s+(?:de|del|para|facil|rapida|casera)|una\s+receta|quien\s+gano|resultado\s+(?:del|de\s+hoy)|marcador\s+(?:de|del)|ultima\s+version\s+de|version\s+actual\s+de|lanzamiento\s+de|cuando\s+salio|cuando\s+se\s+estrena|en\s+202[5-9]|este\s+ano|esta\s+semana|ayer\s+en|latest\s+news|current\s+price|who\s+won|latest\s+version)\b/i;
+var FEEDBACK_ONLY_RE = /^(?:ok|okay|vale|listo|gracias|muchas\s+gracias|mil\s+gracias|perfecto|genial|excelente|entendido|entiendo|claro|si|no|tal\s+vez|quizas|bueno|bien|muy\s+bien|de\s+acuerdo|me\s+parece|esta\s+bien|todo\s+bien|ajaj+|jaja+|jeje+)[!.,\s]*$/i;
+var EMOTION_PATTERNS = [
+  {
+    emotion: "tired",
+    re: /\b(?:cansad[oa]|agotad[oa]|fatigad[oa]|sin\s+energia|con\s+sueno|tengo\s+sueno|desvelad[oa]|hech[oa]\s+polvo|quemad[oa]|burnout|tired|exhausted|sleepy)\b/i
+  },
+  {
+    emotion: "stressed",
+    re: /\b(?:estresad[oa]|agobiad[oa]|saturad[oa]|abrumad[oa]|ansios[oa]|nervios[oa]|presionad[oa]|sin\s+tiempo|stressed|overwhelmed|anxious)\b/i
+  },
+  {
+    emotion: "frustrated",
+    re: /\b(?:frustrad[oa]|enojad[oa]|molest[oa]|hart[oa]|bloquead[oa]|atascad[oa]|no\s+me\s+sale|me\s+rindo|todo\s+falla|odio\s+este|frustrated|stuck|annoyed|angry)\b/i
+  },
+  {
+    emotion: "sad",
+    re: /\b(?:triste|desanimad[oa]|bajonead[oa]|decaid[oa]|sol[oa]|mal\s+dia|me\s+siento\s+mal|deprimid[oa]|apagad[oa]|sad|down|lonely)\b/i
+  },
+  {
+    emotion: "happy",
+    re: /\b(?:feliz|content[oa]|alegr[ea]|genial|excelente|fantastico|increible|de\s+maravilla|muy\s+bien|super\s+bien|emocionad[oa]|happy|great|awesome|excited)\b/i
+  },
+  {
+    emotion: "motivated",
+    re: /\b(?:motivad[oa]|inspirad[oa]|con\s+ganas|list[oa]\s+para|entusiasmad[oa]|con\s+energia|a\s+tope|motivated|inspired|ready)\b/i
+  }
+];
+var EMOTION_SHARE_RE = /\b(?:me\s+siento|estoy|ando|me\s+encuentro|tengo\s+(?:un\s+dia|ganas|sueno|estres|ansiedad|miedo|flojera)|hoy\s+(?:me\s+fue|estoy|ando|siento)|la\s+verdad\s+(?:estoy|me\s+siento)|i\s+feel|i\s+am|i'm\s+feeling)\b/i;
+var PROJECT_OR_CODE_RE = /\b(?:div|wxdiv|codigo|programa|process|proceso|frame|loop|sprite|sprites|fpg|\.fpg|\.map|modo\s*8|mode8|voxel|juego|videojuego|arcade|shooter|plataforma|enemigo|jefe\s+(?:final|del\s+nivel|enemigo|del\s+juego|de\s+fase)|boss|moneda|app\s+visual|draw_button|draw_input|web_hero|web_pricing|html5|javascript|python|typescript|css|sql|api\s+rest|backend|frontend|servidor|compila|sintaxis|bug|debug|quantbridge|trading|cripto|binance|uniswap|dex|cex|pool\s+concentrad|arbitraje|apalancad)\b/i;
+var COOKING_TOPIC_RE = /\b(?:omelet|omelette|tortilla|huevo|huevos|cocina|cocinar|receta|recetas|ingrediente|ingredientes|sarten|horno|pasta|arroz|sopa|ensalada|postre|pastel|torta|pan|cafe|te|comida|cena|almuerzo|desayuno|merienda|salsa|pollo|carne|pescado|vegetariano|vegano|batido|smoothie|freir|hervir|hornear|preparar\s+(?:un|una|el|la)\s+(?:comida|cena|desayuno|almuerzo|cafe|te|omelet|omelette|tortilla|arroz|pasta|sopa|salsa|ensalada|pan|postre|pastel))\b/i;
+var LIFE_ADVICE_RE = /\b(?:vida\s+(?:cotidiana|diaria|personal)|problema(?:s)?\s+(?:en\s+mi|en\s+el|con\s+mi|de\s+pareja|familiar|familiares|de\s+trabajo|economicos|personales|de\s+dinero|de\s+salud)|mi\s+(?:pareja|novi[oa]|espos[oa]|familia|mama|papa|madre|padre|herman[oa]|hij[oa]|amig[oa]|jefe|companer[oa]|trabajo|casa|perro|gato|mascota)|me\s+pelee|discusion|discuti|soledad|extrano\s+a|ruptura|duelo|autoestima|decision\s+dificil|no\s+se\s+que\s+hacer\s+con\s+mi|que\s+hago\s+con\s+mi|consejo\s+(?:de\s+vida|personal)|habitos?|organizar\s+mi\s+dia|procrastin)\b/i;
+var EVERYDAY_WELLNESS_RE = /\b(?:no\s+puedo\s+dormir|insomnio|dormir\s+mejor|sueno|ejercicio|gimnasio|caminar|meditar|meditacion|respirar|ansiedad|estres|dolor\s+de\s+cabeza|cansancio|descansar|agua|salud|rutina\s+diaria)\b/i;
+var ENTERTAINMENT_TOPIC_RE = /\b(?:pelicula|peliculas|serie|series|libro|libros|novela|anime|manga|podcast|viaje|viajar|vacaciones|restaurante|chiste|cuenta\s+un\s+chiste|broma|historia\s+corta|cuento|poema|hobbie|hobby|pasatiempo|musica\s+para\s+(?:relajar|estudiar|dormir|correr)|cancion\s+de)\b/i;
+var GENERAL_KNOWLEDGE_RE = /\b(?:que\s+es\s+el|que\s+es\s+la|por\s+que\s+el\s+cielo|como\s+funciona\s+(?:el\s+cerebro|la\s+memoria|un\s+avion|el\s+universo|la\s+luz)|historia\s+de|curiosidad|dato\s+curioso|significado\s+de|consejo\s+para\s+(?:estudiar|dormir|ahorrar|cocinar|hablar|concentrarme))\b/i;
+function detectEverydayTopic(norm) {
+  if (!norm) return { isEveryday: false };
+  if (PROJECT_OR_CODE_RE.test(norm)) {
+    return { isEveryday: false };
+  }
+  if (COOKING_TOPIC_RE.test(norm)) {
+    return { isEveryday: true, category: "cooking" };
+  }
+  if (LIFE_ADVICE_RE.test(norm)) {
+    return { isEveryday: true, category: "life_advice" };
+  }
+  if (EVERYDAY_WELLNESS_RE.test(norm)) {
+    return { isEveryday: true, category: "wellness" };
+  }
+  if (ENTERTAINMENT_TOPIC_RE.test(norm)) {
+    return { isEveryday: true, category: "entertainment" };
+  }
+  if (GENERAL_KNOWLEDGE_RE.test(norm)) {
+    return { isEveryday: true, category: "knowledge" };
+  }
+  return { isEveryday: false };
+}
+function extractImagePromptFromUtterance(raw) {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return "";
+  const stripped = trimmed.replace(
+    /^(?:por\s+favor[,\s]+)?(?:puedes\s+|podrias\s+)?(?:crea(?:r|me)?|genera(?:r|me)?|dibuja(?:r|me)?|pinta(?:r|me)?|ilustra(?:r|me)?|disena(?:r|me)?|haz(?:me)?|quiero|necesito|muestrame|create|generate|draw|paint|illustrate|design)\s+(?:por\s+favor\s+)?(?:una?\s+|un\s+|unos?\s+|unas?\s+|el\s+|la\s+|los\s+|las\s+)?(?:imagen|imagenes|ilustracion|ilustraciones|dibujo|foto|fotografia|retrato|poster|cartel|portada|banner|logo|logotipo|emblema|icono|avatar|arte|concept\s+art|artwork|wallpaper|fondo\s+de\s+pantalla|cuadro|boceto|svg|image|picture|illustration|drawing|painting|portrait|sketch)\s*(?:de|sobre|del|de\s+la|con|estilo|:)?\s*/i,
+    ""
+  ).trim();
+  return stripped.length >= 3 ? stripped : trimmed;
+}
+function detectEmotion(norm) {
+  let matched = "neutral";
+  for (const item of EMOTION_PATTERNS) {
+    if (item.re.test(norm)) {
+      matched = item.emotion;
+      break;
+    }
+  }
+  const hasShareFrame = EMOTION_SHARE_RE.test(norm);
+  const isShare = matched !== "neutral" && (hasShareFrame || norm.split(" ").length <= 6);
+  return { emotion: matched, isShare };
+}
+function classifyUtterance(rawText) {
+  const raw = (rawText || "").trim();
+  const norm = normalizeUtteranceText(raw);
+  if (!raw) {
+    return {
+      raw,
+      normalized: norm,
+      kind: "assertion",
+      kindLabel: "Afirmaci\xF3n",
+      confidence: 0.5,
+      isQuestion: false,
+      isAssertion: true,
+      isGreeting: false,
+      isCommand: false,
+      isShortFeedback: false,
+      wantsWebSearch: false,
+      wantsImageGeneration: false,
+      extractedImagePrompt: "",
+      wantsVideoGeneration: false,
+      extractedVideoPrompt: "",
+      wantsVoiceReply: false,
+      wantsVoiceModeOn: false,
+      wantsVoiceModeOff: false,
+      isStandaloneVoiceToggle: false,
+      detectedEmotion: "neutral",
+      isEmotionShare: false,
+      isEverydayTopic: false,
+      preferredNameAction: null,
+      reason: "Mensaje vac\xEDo"
+    };
+  }
+  const hasQuestionMark = /[?¿]/.test(raw);
+  const isGreeting = GREETING_ONLY_RE.test(norm);
+  const isShortFeedback = FEEDBACK_ONLY_RE.test(norm);
+  const { emotion: detectedEmotion, isShare: isEmotionShare } = detectEmotion(norm);
+  const preferredNameAction = detectPreferredNameInstruction(raw);
+  const voiceIntent = detectVoiceIntent(raw);
+  const everyday = detectEverydayTopic(norm);
+  const wantsVideoGeneration = (VIDEO_REQUEST_RE.test(norm) || VIDEO_SHORT_RE.test(norm)) && !/\b(?:explica(?:me)?\s+como\s+(?:crear|grabar|hacer)|como\s+funciona\s+el\s+video|sube\s+un\s+video)\b/i.test(
+    norm
+  );
+  const wantsImageGeneration = !wantsVideoGeneration && (IMAGE_REQUEST_RE.test(norm) || IMAGE_SHORT_RE.test(norm)) && !/\b(?:codigo\s+div|programa\s+div|load_fpg|load_map|en\s+mi\s+juego\s+usa\s+draw_image|explica(?:me)?\s+como\s+(?:crear|generar))\b/i.test(
+    norm
+  );
+  const wantsWebSearch = !wantsVideoGeneration && !wantsImageGeneration && (WEB_SEARCH_EXPLICIT_RE.test(norm) || WEB_SEARCH_LIVE_RE.test(norm) && !/\b(?:juego|sprite|div|modo\s*8|process|frame)\b/i.test(norm));
+  const hasNonQuestionPrefix = NON_QUESTION_PREFIX_RE.test(norm);
+  const startsWithInterrogative = INTERROGATIVE_START_STRONG_RE.test(norm) && !hasNonQuestionPrefix;
+  const hasInterrogativeClause = INTERROGATIVE_CLAUSE_RE.test(norm);
+  const startsWithCommand = COMMAND_START_RE.test(norm);
+  let kind = "assertion";
+  let confidence = 0.72;
+  let reason = "Enunciado declarativo / afirmaci\xF3n.";
+  if (isGreeting) {
+    kind = "greeting";
+    confidence = 0.96;
+    reason = "Saludo directo.";
+  } else if (hasQuestionMark) {
+    kind = "question";
+    confidence = 0.98;
+    reason = "Contiene signo de interrogaci\xF3n.";
+  } else if (startsWithInterrogative && !hasNonQuestionPrefix && !startsWithCommand && norm.split(" ").length >= 2) {
+    kind = "question";
+    confidence = 0.89;
+    reason = "Inicia con pronombre o adverbio interrogativo.";
+  } else if (hasInterrogativeClause && !startsWithCommand) {
+    const isDeclarativeKnowledge = /^(?:ya\s+se|no\s+se|yo\s+se|se\s+|me\s+pregunto\s+si\s+no|creo\s+que\s+es|pienso\s+que\s+|siento\s+que\s+|se\s+siente\s+que\s+|digo\s+que\s+|dije\s+que\s+|quiero\s+decir\s+que\s+|es\s+que\s+|lo\s+que\s+pasa\s+es\s+|estaba\s+pensando\s+)/i.test(
+      norm
+    );
+    if (!isDeclarativeKnowledge) {
+      kind = "question";
+      confidence = 0.82;
+      reason = "Estructura sint\xE1ctica interrogativa sin signos.";
+    }
+  } else if (startsWithCommand) {
+    kind = "command";
+    confidence = 0.88;
+    reason = "Verbo imperativo / solicitud de acci\xF3n.";
+  } else if (isShortFeedback) {
+    kind = "assertion";
+    confidence = 0.86;
+    reason = "Confirmaci\xF3n o respuesta corta.";
+  } else if (isEmotionShare) {
+    kind = "assertion";
+    confidence = 0.91;
+    reason = "Expresi\xF3n personal o estado de \xE1nimo (afirmaci\xF3n).";
+  }
+  const kindLabel = kind === "question" ? "Pregunta" : kind === "command" ? wantsVideoGeneration ? "Crear Video 3D" : wantsImageGeneration ? "Crear Imagen" : wantsWebSearch ? "B\xFAsqueda Web" : "Solicitud" : kind === "greeting" ? "Saludo" : "Afirmaci\xF3n";
+  return {
+    raw,
+    normalized: norm,
+    kind,
+    kindLabel,
+    confidence,
+    isQuestion: kind === "question",
+    isAssertion: kind === "assertion",
+    isGreeting: kind === "greeting",
+    isCommand: kind === "command",
+    isShortFeedback,
+    wantsWebSearch,
+    wantsImageGeneration,
+    extractedImagePrompt: wantsImageGeneration ? extractImagePromptFromUtterance(raw) : "",
+    wantsVideoGeneration,
+    extractedVideoPrompt: wantsVideoGeneration ? raw : "",
+    wantsVoiceReply: voiceIntent.wantsVoiceReply,
+    wantsVoiceModeOn: voiceIntent.wantsVoiceModeOn,
+    wantsVoiceModeOff: voiceIntent.wantsVoiceModeOff,
+    isStandaloneVoiceToggle: voiceIntent.isStandaloneToggle,
+    detectedEmotion,
+    isEmotionShare,
+    isEverydayTopic: everyday.isEveryday || Boolean(preferredNameAction?.isStandalone),
+    everydayCategory: everyday.category,
+    preferredNameAction,
+    reason
+  };
+}
+function buildUtterancePromptGuidance(analysis) {
+  const lines = [
+    `DETECCI\xD3N DE ENUNCIADO DEL USUARIO: ${analysis.kindLabel.toUpperCase()} (${analysis.reason})`
+  ];
+  if (analysis.kind === "question") {
+    lines.push(
+      "- El usuario hizo una PREGUNTA: resp\xF3ndela de forma directa, clara y humana primero; NO asumas que pidi\xF3 modificar c\xF3digo salvo que lo indique expl\xEDcitamente."
+    );
+  } else if (analysis.kind === "assertion") {
+    lines.push(
+      "- El usuario hizo una AFIRMACI\xD3N (comparti\xF3 una idea, hecho, opini\xF3n o estado personal): NO la trates como una pregunta err\xF3nea ni fuerces c\xF3digo; valida lo que dijo, conversa con calidez, aporta perspectiva o haz un seguimiento natural."
+    );
+  } else if (analysis.kind === "greeting") {
+    lines.push(
+      "- El usuario solo est\xE1 saludando: responde de forma cercana y natural como un buen amigo/compa\xF1ero."
+    );
+  } else if (analysis.kind === "command") {
+    lines.push(
+      "- El usuario dio una SOLICITUD/ACCI\xD3N concreta: ejec\xFAtala o entrega el resultado directamente con tono cercano."
+    );
+  }
+  if (analysis.isEmotionShare || analysis.detectedEmotion !== "neutral") {
+    lines.push(
+      `- Estado emocional detectado: ${analysis.detectedEmotion}. Responde con empat\xEDa genuina y sin frases rob\xF3ticas.`
+    );
+  }
+  if (analysis.wantsWebSearch) {
+    lines.push(
+      "- El usuario necesita informaci\xF3n actualizada o b\xFAsqueda en internet: apoya tu respuesta en los resultados web encontrados y cita fuentes con claridad."
+    );
+  }
+  if (analysis.wantsImageGeneration) {
+    lines.push(
+      "- El usuario est\xE1 pidiendo crear una imagen visual a partir de su descripci\xF3n; coordina con el agente Creador de Im\xE1genes IA."
+    );
+  }
+  if (analysis.isEverydayTopic) {
+    lines.push(
+      "- Tema cotidiano / abierto (no es un proyecto de software ni juego): resp\xF3ndelo con total naturalidad, empat\xEDa y utilidad pr\xE1ctica; NO menciones c\xF3digo DIV, ni el editor, ni 'Estado actual del juego'."
+    );
+  }
+  if (analysis.preferredNameAction?.type === "set" && analysis.preferredNameAction.name) {
+    lines.push(
+      `- El usuario acaba de pedir que lo llames **${analysis.preferredNameAction.name}**. Conf\xEDrmalo con cercan\xEDa y \xFAsalo de forma natural.`
+    );
+  }
+  if (analysis.wantsVoiceReply) {
+    lines.push(
+      "- El usuario quiere escucharte con VOZ: responde con frases naturales, c\xE1lidas y fluidas para ser le\xEDdas en voz alta (evita listas largas, asteriscos, s\xEDmbolos raros o jerga de juegos salvo que la pida)."
+    );
+  }
+  lines.push(
+    "- CONVERSACI\xD3N HUMANA SIEMPRE: incluye de manera org\xE1nica y variada (sin sonar repetitivo ni mec\xE1nico) una pregunta breve y genuina por c\xF3mo est\xE1 o c\xF3mo se siente el usuario."
+  );
+  return lines.join("\n");
 }
 
 // src/engine/ai/structuredSystemPrompt.ts
@@ -12565,11 +13120,59 @@ function buildStructuredSystemPrompt(params) {
     extraKnowledge = [],
     sessionMinutes = 0,
     customInstruction = "",
-    moodHint = ""
+    moodHint = "",
+    utteranceAnalysis,
+    freeChatMode = false,
+    userPreferredName = "",
+    voiceConversationMode = false
   } = params;
   const profile = getChatAgentProfile(agentProfileId);
-  const requiresSummary = shouldRequireGameStateSummary(intent);
+  const requiresSummary = freeChatMode ? false : shouldRequireGameStateSummary(intent);
   const formattedStateSummaryBlock = formatDeterministicGameStateSummary(stateSnapshot);
+  const userNameLine = buildUserNamePromptLine(userPreferredName, compactForLocalModel);
+  if (freeChatMode) {
+    const freeSections = [
+      {
+        id: "rol",
+        title: "MODO CHAT LIBRE \xB7 HERMES",
+        content: compactForLocalModel ? [
+          "Eres Hermes, un compa\xF1ero conversacional cercano, humano e inteligente en espa\xF1ol. Habla libremente sobre cualquier tema: recetas (como hacer un omelet), problemas de la vida cotidiana, ideas, ciencia, bienestar o emociones. NO generes c\xF3digo ni hables de juegos o DIV salvo que el usuario lo pida.",
+          userNameLine
+        ].filter(Boolean).join("\n") : [
+          "Eres Hermes en modo **CHAT LIBRE** (sin multi-agente y sin obligaci\xF3n de crear juegos ni c\xF3digo).",
+          "- Conversa con naturalidad, calidez humana, empat\xEDa y claridad en espa\xF1ol sobre **absolutamente cualquier tema**: desde recetas de cocina (ej. c\xF3mo hacer un omelet), tareas dom\xE9sticas, consejos pr\xE1cticos o problemas de la vida cotidiana, hasta relaciones, emociones, ciencia, aprendizaje, negocios o simple charla.",
+          "- NO menciones `Estado actual del juego`, NO resumas archivos del IDE, NO fuerces bloques de c\xF3digo ni temas de videojuegos o DIV a menos que el usuario lo pida expl\xEDcitamente.",
+          "- Distingue siempre si el usuario hizo una PREGUNTA (resp\xF3ndela directo), una AFIRMACI\xD3N (val\xEDdala y dialoga con naturalidad), un SALUDO o una SOLICITUD.",
+          userNameLine ? `- ${userNameLine}` : "",
+          alreadyGreeted ? "- La charla ya est\xE1 en curso: NO repitas el mismo saludo, pero SIEMPRE incluye de forma natural y variada una pregunta breve por c\xF3mo est\xE1 o c\xF3mo se siente el usuario." : "- Es el inicio: saluda con cercan\xEDa y pregunta genuinamente c\xF3mo est\xE1 y c\xF3mo se siente hoy.",
+          moodHint.trim() ? `- Contexto emocional: ${moodHint.trim()}` : "",
+          customInstruction.trim() ? `- Preferencia del usuario: ${customInstruction.trim().slice(0, 600)}` : ""
+        ].filter(Boolean).join("\n")
+      },
+      ...utteranceAnalysis ? [
+        {
+          id: "enunciado",
+          title: "AN\xC1LISIS DEL ENUNCIADO (PREGUNTA VS AFIRMACI\xD3N)",
+          content: buildUtterancePromptGuidance(utteranceAnalysis)
+        }
+      ] : [],
+      ...voiceConversationMode ? [
+        {
+          id: "voz_natural",
+          title: "CONVERSACI\xD3N FLUIDA POR VOZ",
+          content: "Tu respuesta se leer\xE1 en VOZ ALTA al usuario. Habla de forma natural, cercana, clara y general \u2014 como una persona conversando frente a frente, NO orientada a juegos. Usa frases cortas y fluidas (2 a 4 oraciones), sin listas con vi\xF1etas, sin asteriscos ni s\xEDmbolos de markdown. Mant\xE9n siempre abierta la puerta a crear cualquier cosa que pida (ideas, textos, im\xE1genes, videos, apps, proyectos o c\xF3digo)."
+        }
+      ] : []
+    ];
+    return {
+      systemPrompt: freeSections.map((s) => `[${s.title}]
+${s.content}`).join("\n\n"),
+      sections: freeSections,
+      stateSnapshot,
+      requiresGameStateSummary: false,
+      formattedStateSummaryBlock
+    };
+  }
   const roleContent = compactForLocalModel ? profile.systemPromptCompact : profile.systemPromptFull;
   const stateContent = [
     `- Programa: ${stateSnapshot.programName} (${stateSnapshot.projectKindLabel})`,
@@ -12605,22 +13208,25 @@ function buildStructuredSystemPrompt(params) {
     "- Prohibido usar HTML crudo, JavaScript, Python o llaves `{ }` en c\xF3digo DIV."
   ].join("\n");
   const antiRepetitionLines = [
-    "1. Prohibido repetir oraciones, muletillas, saludos o bloques de texto de turnos anteriores.",
-    alreadyGreeted ? "2. La conversaci\xF3n ya est\xE1 en curso: NO saludes de nuevo ni repitas preguntas de apertura." : "2. Si es el primer intercambio, ve directo al punto con cercan\xEDa en m\xE1ximo una frase.",
+    "1. Prohibido repetir oraciones, muletillas o bloques id\xE9nticos de turnos anteriores.",
+    alreadyGreeted ? "2. La conversaci\xF3n ya est\xE1 en curso: NO repitas el mismo saludo inicial, pero SIEMPRE incluye de forma natural y distinta una pregunta breve por c\xF3mo est\xE1 o c\xF3mo se siente el usuario." : "2. Es el primer intercambio: saluda con calidez humana y pregunta de forma genuina c\xF3mo est\xE1 y c\xF3mo se siente hoy.",
     "3. Nunca copies literalmente instrucciones de este System Prompt ni inventes nombres de procesos inexistentes.",
-    "4. Mant\xE9n el contexto compacto: responde solo sobre el objetivo actual del usuario."
+    "4. Mant\xE9n el contexto humano y natural: distingue si el usuario pregunta o afirma algo antes de actuar. Puedes conversar libremente sobre cualquier tema (recetas, vida cotidiana, relaciones, bienestar o proyectos)."
   ];
+  if (userNameLine) {
+    antiRepetitionLines.push(`5. ${userNameLine}`);
+  }
   if (sessionMinutes >= 25) {
     antiRepetitionLines.push(
-      `5. Bienestar: sesi\xF3n continua de ${sessionMinutes} min; sugiere una pausa breve solo si encaja y no se mencion\xF3 en turnos recientes.`
+      `6. Bienestar: sesi\xF3n continua de ${sessionMinutes} min; sugiere una pausa breve solo si encaja y no se mencion\xF3 en turnos recientes.`
     );
   }
   if (moodHint.trim()) {
-    antiRepetitionLines.push(`6. Contexto emocional: ${moodHint.trim()}`);
+    antiRepetitionLines.push(`7. Contexto emocional: ${moodHint.trim()}`);
   }
   if (customInstruction.trim()) {
     antiRepetitionLines.push(
-      `7. Preferencia del usuario: ${customInstruction.trim().slice(0, compactForLocalModel ? 260 : 900)}`
+      `8. Preferencia del usuario: ${customInstruction.trim().slice(0, compactForLocalModel ? 260 : 900)}`
     );
   }
   const sections = [
@@ -12629,6 +13235,20 @@ function buildStructuredSystemPrompt(params) {
       title: `ROL E IDENTIDAD \xB7 ${profile.name.toUpperCase()}`,
       content: roleContent
     },
+    ...utteranceAnalysis ? [
+      {
+        id: "enunciado",
+        title: "AN\xC1LISIS DEL ENUNCIADO (PREGUNTA VS AFIRMACI\xD3N)",
+        content: buildUtterancePromptGuidance(utteranceAnalysis)
+      }
+    ] : [],
+    ...voiceConversationMode ? [
+      {
+        id: "voz_natural",
+        title: "CONVERSACI\xD3N FLUIDA POR VOZ",
+        content: compactForLocalModel ? "Respuesta en VOZ ALTA: habla natural, cercano y general (sin sesgo de juegos). 2-4 frases fluidas sin markdown ni vi\xF1etas, pero permite crear cualquier proyecto, imagen, video o c\xF3digo que el usuario pida." : "Tu respuesta ser\xE1 escuchada en VOZ ALTA en una conversaci\xF3n fluida.\n- Habla de forma natural, cercana, general y humana \u2014 NO te sientas obligado a hablar de juegos ni a sonar t\xE9cnico si no te lo piden.\n- Usa frases claras y fluidas (2 a 4 oraciones cuando sea charla), sin asteriscos, vi\xF1etas ni leer s\xEDmbolos en voz alta.\n- Mant\xE9n total capacidad para CREAR ante todo: si el usuario pide dise\xF1ar una idea, escribir, generar una imagen, grabar un video 3D, armar una app o programar c\xF3digo, hazlo con gusto y expl\xEDcalo brevemente en tono natural."
+      }
+    ] : [],
     {
       id: "estado_juego",
       title: "ESTADO ACTUAL DEL JUEGO",
@@ -12646,7 +13266,7 @@ function buildStructuredSystemPrompt(params) {
     },
     {
       id: "anti_repeticion",
-      title: "CONTROL ANTI-REPETICI\xD3N",
+      title: "CONVERSACI\xD3N HUMANA Y ANTI-REPETICI\xD3N",
       content: antiRepetitionLines.join("\n")
     }
   ];
@@ -13396,17 +14016,34 @@ app.post("/api/hermes/chat-stream", async (req, res) => {
     diagnostics: Array.isArray(req.body?.diagnostics) ? req.body.diagnostics : []
   });
   const recentHistoryAssistant = Array.isArray(req.body?.history) ? req.body.history.filter((m) => m?.role === "assistant" && typeof m?.content === "string").slice(-3).map((m) => m.content) : [];
+  const rawCollabMode = String(req.body?.collaborationMode || "multi");
+  const serverCollabMode = rawCollabMode === "free_chat" ? "free_chat" : rawCollabMode === "single" ? "single" : "multi";
+  const isFreeChat = serverCollabMode === "free_chat";
+  const serverSingleAgentId = typeof req.body?.singleAgentId === "string" ? req.body.singleAgentId.trim() : "";
+  const serverUtterance = classifyUtterance(typeof req.body?.prompt === "string" ? req.body.prompt : "");
+  const serverPreferredName = typeof req.body?.userPreferredName === "string" ? req.body.userPreferredName.trim().slice(0, 36) : "";
+  const serverAgentProfileId = typeof req.body?.agentProfileId === "string" ? req.body.agentProfileId.trim() : "";
+  const isCasualChatAgent = serverAgentProfileId === "casual_chat" || serverCollabMode === "single" && serverSingleAgentId === "casual_chat";
+  const isEverydayTopic = Boolean(req.body?.isEverydayTopic) || serverUtterance.isEverydayTopic;
+  const isOpenConversation = isFreeChat || isEverydayTopic || isCasualChatAgent;
+  const serverSelectedAgents = Array.isArray(req.body?.selectedAgents) ? req.body.selectedAgents.filter((a) => typeof a === "string") : [];
+  const enableWebSearch = Boolean(req.body?.enableWebSearch) || serverUtterance.wantsWebSearch || serverCollabMode === "single" && serverSingleAgentId === "web_research" || serverCollabMode === "multi" && serverSelectedAgents.includes("web_research");
+  const voiceConversationMode = Boolean(req.body?.voiceConversationMode);
   const structuredServerPrompt = buildStructuredSystemPrompt({
-    intent: resolvedIntent,
+    intent: isOpenConversation ? "chat" : resolvedIntent,
     stateSnapshot: serverStateSnapshot,
     compactForLocalModel: false,
     alreadyGreeted: recentHistoryAssistant.some(
-      (t) => /hola|buenas|alegría|gusto|cómo te sientes|cómo llevas/i.test(t)
+      (t) => /hola|buenas|alegría|gusto|cómo te sientes|cómo llevas|cómo estás/i.test(t)
     ),
     sessionMinutes: Number(req.body?.sessionDurationMinutes || 0),
-    customInstruction: safeCustomSystem
+    customInstruction: safeCustomSystem,
+    utteranceAnalysis: serverUtterance,
+    freeChatMode: isOpenConversation,
+    userPreferredName: serverPreferredName,
+    voiceConversationMode
   });
-  const effectiveSystemInstruction = `${structuredServerPrompt.systemPrompt}
+  const effectiveSystemInstruction = isOpenConversation ? structuredServerPrompt.systemPrompt : `${structuredServerPrompt.systemPrompt}
 
 [REFERENCIA COMPLETA WXDIV 3.0]
 ${WXDIV_SYSTEM_INSTRUCTION}`;
@@ -13427,7 +14064,7 @@ ${WXDIV_SYSTEM_INSTRUCTION}`;
     res.setHeader("Cache-Control", "no-cache, no-transform");
     res.setHeader("Connection", "keep-alive");
     res.flushHeaders?.();
-    const userMessage2 = buildAssistTurnMessage({
+    const userMessage2 = isOpenConversation ? String(req.body?.prompt || "") : buildAssistTurnMessage({
       prompt: req.body?.prompt || "",
       code: req.body?.code || "",
       task: req.body?.task || "chat",
@@ -13481,8 +14118,139 @@ ${WXDIV_SYSTEM_INSTRUCTION}`;
       }
     };
     const modelsToTry = Array.from(
-      /* @__PURE__ */ new Set([targetModel, "gemini-4-hydrogen", "gemini-3.1-flash-lite"])
+      /* @__PURE__ */ new Set([
+        targetModel === "gemini-3.1-flash-lite" ? "gemini-3.5-flash-lite" : targetModel,
+        "gemini-4-hydrogen",
+        "gemini-helium",
+        "gemini-3.5-flash-lite"
+      ])
     );
+    if (enableWebSearch) {
+      const searchModels = Array.from(
+        /* @__PURE__ */ new Set(["gemini-helium", "gemini-4-hydrogen"])
+      );
+      const historySteps = (Array.isArray(req.body?.history) ? req.body.history : []).filter((m) => m && typeof m.content === "string" && m.content.trim()).slice(-8).map((m) => ({
+        type: m.role === "assistant" ? "model_output" : "user_input",
+        content: [{ type: "text", text: m.content.trim().slice(0, 1400) }]
+      }));
+      const searchInput = historySteps.length > 0 ? [
+        ...historySteps,
+        { type: "user_input", content: [{ type: "text", text: userMessage2 }] }
+      ] : userMessage2;
+      let searchErr = null;
+      for (const sModel of searchModels) {
+        try {
+          const interaction = await ai.interactions.create({
+            model: sModel,
+            system_instruction: `${effectiveSystemInstruction}
+
+[MODO INVESTIGADOR WEB ACTIVO]
+Usa la herramienta de b\xFAsqueda en Google para responder con datos actualizados y verificables en espa\xF1ol. S\xE9 humano, cercano y pregunta siempre de forma variada c\xF3mo est\xE1 o c\xF3mo se siente el usuario.`,
+            input: searchInput,
+            tools: [{ type: "google_search" }],
+            store: false
+          });
+          const rawSources = [];
+          const seenUrls = /* @__PURE__ */ new Set();
+          for (const step of interaction.steps ?? []) {
+            if (step.type === "model_output") {
+              for (const block of step.content ?? []) {
+                if (block.type === "text" && Array.isArray(block.annotations)) {
+                  for (const ann of block.annotations) {
+                    if (ann?.type === "url_citation" && typeof ann.url === "string" && ann.url.startsWith("http")) {
+                      if (!seenUrls.has(ann.url)) {
+                        seenUrls.add(ann.url);
+                        rawSources.push({
+                          url: ann.url,
+                          title: typeof ann.title === "string" ? ann.title : void 0
+                        });
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+          const outText = (interaction.output_text || "").trim();
+          if (rawSources.length > 0 && !res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ webSources: rawSources })}
+
+`);
+          }
+          if (outText && !res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ chunk: outText })}
+
+`);
+          }
+          if (!res.writableEnded) {
+            res.write(
+              `data: ${JSON.stringify({
+                done: true,
+                modelUsed: `${sModel} + Google Search`,
+                provider: "gemini",
+                webSearchUsed: true
+              })}
+
+`
+            );
+            res.end();
+          }
+          return;
+        } catch (err) {
+          searchErr = err;
+          console.warn(`Hermes Google Search (${sModel}) error:`, err?.message || err);
+        }
+      }
+      try {
+        const fallbackRes = await performFreeWebSearch(String(req.body?.prompt || ""));
+        if (fallbackRes.ok && (fallbackRes.summary || fallbackRes.snippets.length > 0)) {
+          if (fallbackRes.sources.length > 0 && !res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ webSources: fallbackRes.sources })}
+
+`);
+          }
+          const lines = [];
+          if (fallbackRes.summary) lines.push(fallbackRes.summary);
+          if (fallbackRes.snippets.length > 0 && fallbackRes.kind !== "weather") {
+            lines.push(
+              fallbackRes.snippets.slice(0, 4).map((s) => `\u2022 **${s.title}** (${s.sourceName}): ${s.snippet}`).join("\n")
+            );
+          }
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ chunk: lines.join("\n\n").trim() })}
+
+`);
+            res.write(
+              `data: ${JSON.stringify({
+                done: true,
+                modelUsed: fallbackRes.providerLabel,
+                provider: "gemini",
+                webSearchUsed: true
+              })}
+
+`
+            );
+            res.end();
+          }
+          return;
+        }
+      } catch (fbErr) {
+        console.warn("Hermes free web fallback error:", fbErr?.message || fbErr);
+      }
+      if (!res.writableEnded) {
+        res.write(
+          `data: ${JSON.stringify({
+            error: true,
+            code: "WEB_SEARCH_ERROR",
+            message: searchErr?.message || "No se pudo completar la b\xFAsqueda en internet en este momento."
+          })}
+
+`
+        );
+        res.end();
+      }
+      return;
+    }
     let lastError = null;
     let streamedAny = false;
     for (const candidateModel of modelsToTry) {
@@ -13490,7 +14258,9 @@ ${WXDIV_SYSTEM_INSTRUCTION}`;
         const chat = ai.chats.create({
           model: candidateModel,
           history: normalizedHistory,
-          config: {
+          config: isOpenConversation ? {
+            systemInstruction: effectiveSystemInstruction
+          } : {
             systemInstruction: effectiveSystemInstruction,
             tools: [{ functionDeclarations: [generateAudioSequenceDecl, generateVisualAssetsDecl] }]
           }
@@ -13899,6 +14669,559 @@ app.get("/api/hermes/workspace/file", async (req, res) => {
   } catch (err) {
     res.status(400).json({ success: false, message: err?.message || "No se pudo leer el archivo." });
   }
+});
+function sanitizeGeneratedSvg(rawOutput) {
+  if (!rawOutput || typeof rawOutput !== "string") return null;
+  const fenced = rawOutput.match(/```(?:svg|xml)?\s*([\s\S]*?)```/i);
+  const candidate = fenced?.[1] || rawOutput;
+  const svgMatch = candidate.match(/<svg[\s\S]*?<\/svg>/i);
+  if (!svgMatch) return null;
+  let svg = svgMatch[0].replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, "").replace(/<iframe[\s\S]*?<\/iframe>/gi, "").replace(/<object[\s\S]*?<\/object>/gi, "").replace(/<embed[^>]*\/?>/gi, "").replace(/<link[^>]*\/?>/gi, "").replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "").replace(/\s+(?:href|xlink:href)\s*=\s*(?:"\s*(?:javascript:|vbscript:|data:text\/html|https?:\/\/)[^"]*"|'\s*(?:javascript:|vbscript:|data:text\/html|https?:\/\/)[^']*')/gi, "");
+  if (!/\bxmlns\s*=\s*["']http:\/\/www\.w3\.org\/2000\/svg["']/i.test(svg)) {
+    svg = svg.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  }
+  let width = 800;
+  let height = 600;
+  const vbMatch = svg.match(/\bviewBox\s*=\s*["']\s*[-0-9.]+\s+[-0-9.]+\s+([0-9.]+)\s+([0-9.]+)\s*["']/i);
+  if (vbMatch) {
+    const vw = Number(vbMatch[1]);
+    const vh = Number(vbMatch[2]);
+    if (Number.isFinite(vw) && vw > 0 && Number.isFinite(vh) && vh > 0) {
+      width = Math.round(vw);
+      height = Math.round(vh);
+    }
+  } else {
+    svg = svg.replace(/^<svg\b/i, `<svg viewBox="0 0 ${width} ${height}"`);
+  }
+  if (svg.length < 120) return null;
+  return { svg, width, height };
+}
+function stripHtmlToPlainText(raw) {
+  return String(raw || "").replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+}
+function isSafeHttpUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+function describeWmoWeatherCode(code) {
+  const map = {
+    0: "Despejado \u2600\uFE0F",
+    1: "Mayormente despejado \u{1F324}\uFE0F",
+    2: "Parcialmente nublado \u26C5",
+    3: "Nublado \u2601\uFE0F",
+    45: "Niebla \u{1F32B}\uFE0F",
+    48: "Niebla con escarcha \u{1F32B}\uFE0F",
+    51: "Llovizna ligera \u{1F326}\uFE0F",
+    53: "Llovizna moderada \u{1F326}\uFE0F",
+    55: "Llovizna intensa \u{1F327}\uFE0F",
+    61: "Lluvia ligera \u{1F327}\uFE0F",
+    63: "Lluvia moderada \u{1F327}\uFE0F",
+    65: "Lluvia fuerte \u26C8\uFE0F",
+    71: "Nieve ligera \u{1F328}\uFE0F",
+    73: "Nieve moderada \u{1F328}\uFE0F",
+    75: "Nieve intensa \u2744\uFE0F",
+    80: "Chubascos ligeros \u{1F326}\uFE0F",
+    81: "Chubascos moderados \u{1F327}\uFE0F",
+    82: "Chubascos fuertes \u26C8\uFE0F",
+    95: "Tormenta el\xE9ctrica \u26C8\uFE0F",
+    96: "Tormenta con granizo \u26C8\uFE0F",
+    99: "Tormenta fuerte con granizo \u26C8\uFE0F"
+  };
+  return map[code] || "Condiciones variables";
+}
+function extractCityFromWeatherQuery(rawQuery) {
+  const q = rawQuery.replace(/[¿?¡!.,;:]/g, " ").replace(/\s+/g, " ").trim();
+  const patterns = [
+    /(?:clima|tiempo|temperatura|pron[oó]stico(?:\s+del\s+tiempo)?|lluvia|llueve|weather|forecast)\s+(?:de\s+hoy\s+)?(?:en|de|para|in|for|at)\s+([A-Za-zÁÉÍÓÚáéíóúÑñÜü\s'-]{2,45})/i,
+    /(?:en|in)\s+([A-Za-zÁÉÍÓÚáéíóúÑñÜü\s'-]{2,45})(?:\s+(?:hoy|mañana|ahora|actual|today|tomorrow))?$/i
+  ];
+  for (const re of patterns) {
+    const m = q.match(re);
+    if (m?.[1]) {
+      const cleaned = m[1].replace(/\b(?:hoy|mañana|ahora|actual|actualmente|esta\s+tarde|esta\s+noche|por\s+favor|pls|today|tomorrow|now|weather|clima|tiempo|temperatura|va\s+a\s+llover)\b/gi, "").replace(/\s+/g, " ").trim();
+      if (cleaned.length >= 2) return cleaned;
+    }
+  }
+  return "";
+}
+async function fetchJsonWithTimeout(url, timeoutMs = 5500) {
+  const res = await fetch(url, {
+    signal: AbortSignal.timeout(timeoutMs),
+    headers: {
+      "User-Agent": "wxDIV-Hermes-Search/1.0 (+https://open-meteo.com)",
+      Accept: "application/json"
+    }
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  return res.json();
+}
+async function lookupWeatherFree(rawQuery) {
+  let city = extractCityFromWeatherQuery(rawQuery);
+  if (!city) {
+    return {
+      ok: true,
+      kind: "weather",
+      query: rawQuery,
+      summary: 'Para consultarte el clima en tiempo real, dime la ciudad (por ejemplo: *"\xBFqu\xE9 clima hace en Madrid?"*, *"clima en Buenos Aires"* o *"temperatura en CDMX"*). \xA1Con gusto te busco el pron\xF3stico al instante!',
+      snippets: [],
+      sources: [{ url: "https://open-meteo.com/", title: "Open-Meteo \xB7 Pron\xF3stico en tiempo real" }],
+      providerLabel: "Open-Meteo (Tiempo real)"
+    };
+  }
+  try {
+    const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=es&format=json`;
+    const geo = await fetchJsonWithTimeout(geoUrl);
+    const place = Array.isArray(geo?.results) ? geo.results[0] : null;
+    if (!place || typeof place.latitude !== "number" || typeof place.longitude !== "number") {
+      return {
+        ok: false,
+        kind: "weather",
+        query: rawQuery,
+        summary: `No encontr\xE9 la ubicaci\xF3n "${city}" en el servicio meteorol\xF3gico. \xBFPuedes escribir el nombre completo de la ciudad y pa\xEDs (por ejemplo: *"clima en C\xF3rdoba, Argentina"*)?`,
+        snippets: [],
+        sources: [{ url: "https://open-meteo.com/", title: "Open-Meteo" }],
+        providerLabel: "Open-Meteo"
+      };
+    }
+    const forecastUrl = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(String(place.latitude))}&longitude=${encodeURIComponent(String(place.longitude))}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=2`;
+    const fx = await fetchJsonWithTimeout(forecastUrl);
+    const cur = fx?.current || {};
+    const daily = fx?.daily || {};
+    const placeLabel = [place.name, place.admin1, place.country].filter(Boolean).join(", ");
+    const condition = describeWmoWeatherCode(Number(cur.weather_code));
+    const temp = typeof cur.temperature_2m === "number" ? `${cur.temperature_2m.toFixed(1)} \xB0C` : "N/D";
+    const feels = typeof cur.apparent_temperature === "number" ? `${cur.apparent_temperature.toFixed(1)} \xB0C` : "N/D";
+    const hum = typeof cur.relative_humidity_2m === "number" ? `${Math.round(cur.relative_humidity_2m)}%` : "N/D";
+    const wind = typeof cur.wind_speed_10m === "number" ? `${cur.wind_speed_10m.toFixed(1)} km/h` : "N/D";
+    const max0 = Array.isArray(daily.temperature_2m_max) ? daily.temperature_2m_max[0] : null;
+    const min0 = Array.isArray(daily.temperature_2m_min) ? daily.temperature_2m_min[0] : null;
+    const rain0 = Array.isArray(daily.precipitation_probability_max) ? daily.precipitation_probability_max[0] : null;
+    const max1 = Array.isArray(daily.temperature_2m_max) ? daily.temperature_2m_max[1] : null;
+    const min1 = Array.isArray(daily.temperature_2m_min) ? daily.temperature_2m_min[1] : null;
+    const rain1 = Array.isArray(daily.precipitation_probability_max) ? daily.precipitation_probability_max[1] : null;
+    const lines = [
+      `**Clima actual en ${placeLabel}**`,
+      `\u2022 **Estado:** ${condition}`,
+      `\u2022 **Temperatura:** ${temp} (sensaci\xF3n t\xE9rmica: ${feels})`,
+      `\u2022 **Humedad:** ${hum} \xB7 **Viento:** ${wind}`
+    ];
+    if (typeof min0 === "number" && typeof max0 === "number") {
+      lines.push(
+        `\u2022 **Hoy:** m\xEDn. ${min0.toFixed(1)} \xB0C / m\xE1x. ${max0.toFixed(1)} \xB0C${typeof rain0 === "number" ? ` \xB7 prob. lluvia ${rain0}%` : ""}`
+      );
+    }
+    if (typeof min1 === "number" && typeof max1 === "number") {
+      lines.push(
+        `\u2022 **Ma\xF1ana:** m\xEDn. ${min1.toFixed(1)} \xB0C / m\xE1x. ${max1.toFixed(1)} \xB0C${typeof rain1 === "number" ? ` \xB7 prob. lluvia ${rain1}%` : ""}`
+      );
+    }
+    const openMeteoUrl = `https://open-meteo.com/en/docs`;
+    return {
+      ok: true,
+      kind: "weather",
+      query: rawQuery,
+      summary: lines.join("\n"),
+      snippets: [
+        {
+          title: `Clima en ${placeLabel}`,
+          snippet: `${condition}, ${temp} (sensaci\xF3n ${feels}), humedad ${hum}, viento ${wind}.`,
+          url: openMeteoUrl,
+          sourceName: "Open-Meteo"
+        }
+      ],
+      sources: [
+        { url: openMeteoUrl, title: `Open-Meteo \xB7 ${placeLabel}` }
+      ],
+      providerLabel: "Open-Meteo (Tiempo real)"
+    };
+  } catch (err) {
+    console.warn("lookupWeatherFree error:", err?.message || err);
+    return null;
+  }
+}
+async function searchWikipediaEs(query, limit = 4) {
+  try {
+    const clean = query.replace(/^(?:busca(?:r|me)?|investiga(?:r|me)?|consulta(?:r)?|dime|explica(?:me)?)\s+(?:en\s+(?:internet|la\s+web|google)\s+)?/i, "").replace(/\s+/g, " ").trim();
+    const url = `https://es.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(clean || query)}&format=json&utf8=1&srlimit=${limit}`;
+    const data = await fetchJsonWithTimeout(url, 5e3);
+    const items = Array.isArray(data?.query?.search) ? data.query.search : [];
+    return items.map((item) => {
+      const title = String(item?.title || "").trim();
+      const snippet = stripHtmlToPlainText(item?.snippet || "");
+      const pageUrl = title ? `https://es.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}` : "";
+      if (!title || !snippet || !isSafeHttpUrl(pageUrl)) return null;
+      return {
+        title,
+        snippet,
+        url: pageUrl,
+        sourceName: "Wikipedia"
+      };
+    }).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+async function searchDuckDuckGoFree(query, limit = 4) {
+  const results = [];
+  const seen = /* @__PURE__ */ new Set();
+  try {
+    const iaUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1&kl=es-es`;
+    const ia = await fetchJsonWithTimeout(iaUrl, 4500);
+    if (ia?.AbstractText && ia?.AbstractURL && isSafeHttpUrl(String(ia.AbstractURL))) {
+      seen.add(String(ia.AbstractURL));
+      results.push({
+        title: String(ia.Heading || query),
+        snippet: stripHtmlToPlainText(ia.AbstractText),
+        url: String(ia.AbstractURL),
+        sourceName: String(ia.AbstractSource || "DuckDuckGo")
+      });
+    }
+    const related = Array.isArray(ia?.RelatedTopics) ? ia.RelatedTopics : [];
+    for (const topic of related) {
+      if (results.length >= limit) break;
+      const tUrl = String(topic?.FirstURL || "");
+      const tText = stripHtmlToPlainText(topic?.Text || "");
+      if (tUrl && tText && isSafeHttpUrl(tUrl) && !seen.has(tUrl)) {
+        seen.add(tUrl);
+        results.push({
+          title: tText.split(" - ")[0].slice(0, 80) || query,
+          snippet: tText,
+          url: tUrl,
+          sourceName: "DuckDuckGo"
+        });
+      }
+    }
+  } catch {
+  }
+  if (results.length < 2) {
+    try {
+      const ddgHtmlUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}&kl=es-es`;
+      const res = await fetch(ddgHtmlUrl, {
+        signal: AbortSignal.timeout(5500),
+        headers: {
+          "User-Agent": "Mozilla/5.0 (compatible; wxDIV-Hermes-Search/1.0)",
+          Accept: "text/html",
+          "Accept-Language": "es-ES,es;q=0.9,en;q=0.7"
+        }
+      });
+      if (res.ok) {
+        const html = await res.text();
+        const linkRegex = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+        const snippetRegex = /<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>|<div[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/div>/gi;
+        const links = [];
+        let m;
+        while ((m = linkRegex.exec(html)) !== null && links.length < limit) {
+          let href = m[1] || "";
+          if (href.includes("uddg=")) {
+            const uddgMatch = href.match(/[?&]uddg=([^&]+)/);
+            if (uddgMatch?.[1]) {
+              try {
+                href = decodeURIComponent(uddgMatch[1]);
+              } catch {
+              }
+            }
+          } else if (href.startsWith("//")) {
+            href = `https:${href}`;
+          }
+          const title = stripHtmlToPlainText(m[2] || "");
+          if (title && isSafeHttpUrl(href) && !seen.has(href)) {
+            seen.add(href);
+            links.push({ url: href, title });
+          }
+        }
+        const snips = [];
+        let sm;
+        while ((sm = snippetRegex.exec(html)) !== null && snips.length < limit) {
+          snips.push(stripHtmlToPlainText(sm[1] || sm[2] || ""));
+        }
+        links.forEach((lnk, idx) => {
+          const snip = snips[idx] || "Resultado web relevante encontrado.";
+          let host = "Web";
+          try {
+            host = new URL(lnk.url).hostname.replace(/^www\./, "");
+          } catch {
+            host = "Web";
+          }
+          results.push({
+            title: lnk.title,
+            snippet: snip,
+            url: lnk.url,
+            sourceName: host
+          });
+        });
+      }
+    } catch {
+    }
+  }
+  return results.slice(0, limit);
+}
+async function searchTheMealDbFree(rawQuery) {
+  try {
+    const norm = rawQuery.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const esToEn = [
+      [/\b(?:omelet|omelette)\b/, "omelette"],
+      [/\btortilla\b/, "tortilla"],
+      [/\b(?:panqueque|panqueques|hotcake|pancake|pancakes)\b/, "pancake"],
+      [/\b(?:lasana|lasagna)\b/, "lasagna"],
+      [/\b(?:pasta|espagueti|spaghetti)\b/, "spaghetti"],
+      [/\b(?:pizza)\b/, "pizza"],
+      [/\b(?:tacos?)\b/, "taco"],
+      [/\b(?:pollo)\b/, "chicken"],
+      [/\b(?:arroz)\b/, "rice"],
+      [/\b(?:sopa)\b/, "soup"],
+      [/\b(?:ensalada)\b/, "salad"],
+      [/\b(?:hamburguesa)\b/, "burger"],
+      [/\b(?:pastel|torta|tarta)\b/, "cake"],
+      [/\b(?:galletas?)\b/, "cookie"],
+      [/\b(?:huevo|huevos)\b/, "egg"],
+      [/\b(?:salmon)\b/, "salmon"],
+      [/\b(?:curry)\b/, "curry"],
+      [/\b(?:empanada|empanadas)\b/, "empanada"],
+      [/\b(?:paella)\b/, "paella"],
+      [/\b(?:brownie|brownies)\b/, "brownie"]
+    ];
+    let term = "";
+    for (const [re, en] of esToEn) {
+      if (re.test(norm)) {
+        term = en;
+        break;
+      }
+    }
+    if (!term) {
+      const m = rawQuery.match(/(?:receta\s+(?:de|del|para)|recipe\s+for)\s+([A-Za-zÁÉÍÓÚáéíóúÑñÜü\s]{3,28})/i);
+      if (m?.[1]) term = m[1].trim();
+    }
+    if (!term) return [];
+    const url = `https://www.themealdb.com/api/json/v1/1/search.php?s=${encodeURIComponent(term)}`;
+    const data = await fetchJsonWithTimeout(url, 4500);
+    const meals = Array.isArray(data?.meals) ? data.meals.slice(0, 2) : [];
+    return meals.map((meal) => {
+      const ingredients = [];
+      for (let i = 1; i <= 12; i++) {
+        const ing = String(meal[`strIngredient${i}`] || "").trim();
+        const meas = String(meal[`strMeasure${i}`] || "").trim();
+        if (ing) ingredients.push(meas ? `${meas} ${ing}` : ing);
+      }
+      const instructions = stripHtmlToPlainText(meal.strInstructions || "").slice(0, 240);
+      const srcUrl = typeof meal.strSource === "string" && isSafeHttpUrl(meal.strSource) ? meal.strSource : typeof meal.strYoutube === "string" && isSafeHttpUrl(meal.strYoutube) ? meal.strYoutube : `https://www.themealdb.com/meal/${encodeURIComponent(String(meal.idMeal || ""))}`;
+      return {
+        title: String(meal.strMeal || term),
+        snippet: `Ingredientes: ${ingredients.slice(0, 8).join(", ")}${instructions ? `. Preparaci\xF3n: ${instructions}...` : ""}`,
+        url: srcUrl,
+        sourceName: "TheMealDB"
+      };
+    }).filter((item) => Boolean(item.title && item.url));
+  } catch {
+    return [];
+  }
+}
+async function performFreeWebSearch(rawQuery) {
+  const query = String(rawQuery || "").trim().slice(0, 300);
+  if (!query) {
+    return {
+      ok: false,
+      kind: "web",
+      query: "",
+      summary: "",
+      snippets: [],
+      sources: [],
+      providerLabel: "B\xFAsqueda Web",
+      error: "Consulta vac\xEDa."
+    };
+  }
+  const norm = query.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const isWeatherQuery = /\b(?:clima|temperatura|pronostico(?:\s+del\s+tiempo)?|tiempo\s+(?:en|hoy|manana|que\s+hace)|va\s+a\s+llover|llueve\s+(?:hoy|en)|weather|forecast)\b/i.test(
+    norm
+  );
+  if (isWeatherQuery) {
+    const weatherRes = await lookupWeatherFree(query);
+    if (weatherRes) return weatherRes;
+  }
+  const isRecipeQuery = /\b(?:receta|recetas|ingredientes|como\s+hacer|como\s+preparar|omelet|omelette|tortilla|cocina|cocinar|recipe)\b/i.test(
+    norm
+  );
+  const cleanSearchQuery = query.replace(/^(?:por\s+favor[,\s]+)?(?:busca(?:r|me)?|investiga(?:r|me)?|consulta(?:r)?|averigua(?:r)?|dime)\s+(?:en\s+(?:internet|la\s+web|google)\s+)?/i, "").replace(/[¿?¡!]/g, "").trim();
+  const [ddgSnippets, wikiSnippets, mealSnippets] = await Promise.all([
+    searchDuckDuckGoFree(cleanSearchQuery || query, 4),
+    searchWikipediaEs(cleanSearchQuery || query, 3),
+    isRecipeQuery ? searchTheMealDbFree(query) : Promise.resolve([])
+  ]);
+  const combined = [];
+  const seenUrls = /* @__PURE__ */ new Set();
+  const pushUnique = (items) => {
+    for (const item of items) {
+      if (item.url && !seenUrls.has(item.url) && combined.length < 6) {
+        seenUrls.add(item.url);
+        combined.push(item);
+      }
+    }
+  };
+  if (isRecipeQuery) {
+    pushUnique(ddgSnippets);
+    pushUnique(mealSnippets);
+    pushUnique(wikiSnippets);
+  } else {
+    pushUnique(ddgSnippets);
+    pushUnique(wikiSnippets);
+  }
+  const sources = combined.map((s) => ({
+    url: s.url,
+    title: `${s.title} \xB7 ${s.sourceName}`
+  }));
+  if (combined.length === 0) {
+    return {
+      ok: false,
+      kind: isRecipeQuery ? "recipe" : "web",
+      query,
+      summary: "",
+      snippets: [],
+      sources: [],
+      providerLabel: "B\xFAsqueda Web en vivo",
+      error: "No se encontraron resultados p\xFAblicos para esa consulta."
+    };
+  }
+  const providerLabel = isRecipeQuery && mealSnippets.length > 0 ? "Web en vivo (DuckDuckGo / TheMealDB / Wikipedia)" : ddgSnippets.length > 0 ? "Web en vivo (DuckDuckGo / Wikipedia)" : "Web en vivo (Wikipedia ES)";
+  const summary = isRecipeQuery ? `Busqu\xE9 en la web recetas e informaci\xF3n sobre **${cleanSearchQuery || query}**. Esto es lo m\xE1s \xFAtil que encontr\xE9:` : `Busqu\xE9 en la web informaci\xF3n sobre **${cleanSearchQuery || query}**. Esto es lo m\xE1s relevante que encontr\xE9:`;
+  return {
+    ok: true,
+    kind: isRecipeQuery ? "recipe" : "web",
+    query,
+    summary,
+    snippets: combined,
+    sources,
+    providerLabel
+  };
+}
+app.post("/api/hermes/web-search", async (req, res) => {
+  const query = typeof req.body?.query === "string" ? req.body.query.trim().slice(0, 300) : "";
+  if (!query) {
+    return res.status(400).json({
+      ok: false,
+      message: "Falta la consulta de b\xFAsqueda."
+    });
+  }
+  try {
+    const result = await performFreeWebSearch(query);
+    return res.json(result);
+  } catch (err) {
+    console.warn("POST /api/hermes/web-search error:", err?.message || err);
+    return res.status(500).json({
+      ok: false,
+      kind: "web",
+      query,
+      summary: "",
+      snippets: [],
+      sources: [],
+      providerLabel: "B\xFAsqueda Web",
+      error: err?.message || "No se pudo completar la b\xFAsqueda web."
+    });
+  }
+});
+app.post("/api/hermes/image-generate", async (req, res) => {
+  const {
+    prompt = "",
+    style = "ilustraci\xF3n vectorial art\xEDstica",
+    aspectRatio = "4:3",
+    apiKey = "",
+    model = ""
+  } = req.body || {};
+  const cleanPrompt = typeof prompt === "string" ? prompt.trim().slice(0, 1200) : "";
+  if (!cleanPrompt) {
+    return res.status(400).json({
+      ok: false,
+      error: true,
+      code: "EMPTY_PROMPT",
+      message: "Describe la imagen que quieres crear."
+    });
+  }
+  const headerKey = req.headers["x-api-key"] || "";
+  const effectiveKey = typeof apiKey === "string" && apiKey.trim() || headerKey.trim();
+  const ai = resolveAI(effectiveKey);
+  if (!ai) {
+    return res.status(400).json({
+      ok: false,
+      error: true,
+      code: "NO_API_KEY",
+      message: "No hay API Key de Gemini configurada en el servidor para generar ilustraciones."
+    });
+  }
+  const ratioMap = {
+    "1:1": { w: 768, h: 768 },
+    "4:3": { w: 800, h: 600 },
+    "16:9": { w: 960, h: 540 },
+    "3:4": { w: 600, h: 800 },
+    "9:16": { w: 540, h: 960 }
+  };
+  const dims = ratioMap[String(aspectRatio)] || ratioMap["4:3"];
+  const safeStyle = typeof style === "string" && style.trim() ? style.trim().slice(0, 120) : "ilustraci\xF3n vectorial art\xEDstica";
+  const modelsToTry = Array.from(
+    /* @__PURE__ */ new Set([
+      typeof model === "string" && ["gemini-helium", "gemini-4-hydrogen"].includes(model.trim()) ? model.trim() : "gemini-helium",
+      "gemini-helium",
+      "gemini-4-hydrogen"
+    ])
+  );
+  const systemInstruction = `Eres un ilustrador y dise\xF1ador gr\xE1fico vectorial profesional especializado en SVG de alt\xEDsima calidad.
+Debes responder con:
+1) Una \xFAnica ilustraci\xF3n SVG completa, rica, detallada y est\xE9ticamente impecable dentro de un bloque \`\`\`svg ... \`\`\`.
+2) Despu\xE9s del bloque, una breve frase (1-2 l\xEDneas en espa\xF1ol) describiendo la composici\xF3n y paleta elegida.
+
+Reglas estrictas del SVG:
+- viewBox="0 0 ${dims.w} ${dims.h}" width="${dims.w}" height="${dims.h}" xmlns="http://www.w3.org/2000/svg".
+- Usa <defs> con degradados lineales y radiales ricos, filtros suaves (feGaussianBlur, feDropShadow) si aportan atm\xF3sfera y luces.
+- Comp\xF3n en capas: fondo atmosf\xE9rico, planos medios con profundidad, sujeto principal detallado y con volumen/sombras/brillos, reflejos/part\xEDculas y acentos de luz.
+- Usa una paleta arm\xF3nica, limpia y profesional acorde al estilo "${safeStyle}".
+- NO uses <script>, <foreignObject>, im\xE1genes externas, ni atributos de evento.`;
+  let lastError = null;
+  for (const candidateModel of modelsToTry) {
+    try {
+      const interaction = await ai.interactions.create({
+        model: candidateModel,
+        system_instruction: systemInstruction,
+        input: `Crea una ilustraci\xF3n vectorial SVG detallada para esta descripci\xF3n: "${cleanPrompt}". Estilo: ${safeStyle}. Tama\xF1o: ${dims.w}x${dims.h}.`,
+        store: false
+      });
+      const rawText = (interaction.output_text || "").trim();
+      const parsed = sanitizeGeneratedSvg(rawText);
+      if (!parsed) {
+        lastError = new Error("El modelo no devolvi\xF3 un bloque SVG v\xE1lido.");
+        continue;
+      }
+      const commentary = rawText.replace(/```(?:svg|xml)?\s*[\s\S]*?```/gi, "").trim().slice(0, 320);
+      const base64Svg = Buffer.from(parsed.svg, "utf8").toString("base64");
+      const imageDataUrl = `data:image/svg+xml;base64,${base64Svg}`;
+      const slug = cleanPrompt.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 28) || "ilustracion_hermes";
+      return res.json({
+        ok: true,
+        slug,
+        name: `${slug}.svg`,
+        prompt: cleanPrompt,
+        style: "vector",
+        mimeType: "image/svg+xml",
+        width: parsed.width,
+        height: parsed.height,
+        svgMarkup: parsed.svg,
+        imageDataUrl,
+        summary: commentary || `Ilustraci\xF3n vectorial SVG creada a partir de: "${cleanPrompt.slice(0, 80)}".`,
+        modelUsed: `${candidateModel} (SVG Vectorial)`
+      });
+    } catch (err) {
+      lastError = err;
+      console.warn(`Hermes image-generate (${candidateModel}) error:`, err?.message || err);
+    }
+  }
+  return res.status(503).json({
+    ok: false,
+    error: true,
+    code: "IMAGE_GEN_ERROR",
+    message: lastError?.message || "No se pudo generar la ilustraci\xF3n vectorial en este momento. Intenta de nuevo en unos segundos."
+  });
 });
 app.post("/api/hermes/workspace/write", async (req, res) => {
   try {
