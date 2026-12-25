@@ -15148,7 +15148,8 @@ app.post("/api/hermes/image-generate", async (req, res) => {
       ok: false,
       error: true,
       code: "NO_API_KEY",
-      message: "No hay API Key de Gemini configurada en el servidor para generar ilustraciones."
+      fallbackToLocalWebgl: true,
+      message: "No hay API Key de Gemini configurada en el servidor para generar ilustraciones en la nube."
     });
   }
   const ratioMap = {
@@ -15162,9 +15163,9 @@ app.post("/api/hermes/image-generate", async (req, res) => {
   const safeStyle = typeof style === "string" && style.trim() ? style.trim().slice(0, 120) : "ilustraci\xF3n vectorial art\xEDstica";
   const modelsToTry = Array.from(
     /* @__PURE__ */ new Set([
-      typeof model === "string" && ["gemini-helium", "gemini-4-hydrogen"].includes(model.trim()) ? model.trim() : "gemini-helium",
-      "gemini-helium",
-      "gemini-4-hydrogen"
+      typeof model === "string" && ["gemini-4-hydrogen", "gemini-3.1-flash-lite"].includes(model.trim()) ? model.trim() : "gemini-4-hydrogen",
+      "gemini-4-hydrogen",
+      "gemini-3.1-flash-lite"
     ])
   );
   const systemInstruction = `Eres un ilustrador y dise\xF1ador gr\xE1fico vectorial profesional especializado en SVG de alt\xEDsima calidad.
@@ -15220,7 +15221,8 @@ Reglas estrictas del SVG:
     ok: false,
     error: true,
     code: "IMAGE_GEN_ERROR",
-    message: lastError?.message || "No se pudo generar la ilustraci\xF3n vectorial en este momento. Intenta de nuevo en unos segundos."
+    fallbackToLocalWebgl: true,
+    message: lastError?.message || "No se pudo generar la ilustraci\xF3n vectorial en la nube en este momento."
   });
 });
 app.post("/api/hermes/workspace/write", async (req, res) => {
